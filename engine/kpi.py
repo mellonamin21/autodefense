@@ -1,0 +1,146 @@
+"""engine/kpi.py - Plan çıktısı ve denetim izinden 5 ölçülebilir KPI üretir."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from .audit import AuditLog
+from .governance import Level, evaluate_plan_governance
+from .ybs_rules import YbsRules, resolve_ybs_rules
+
+_EPS = 1e-9
+
+
+@dataclass(frozen=True, slots=True)
+class Kpi:
+    name: str
+    category: str
+    value: float | None   # None = henüz ölçülemedi
+    unit: str
+    target: str
+    ok: bool | None
+    formula: str
+    source: str
+
+
+def baseline_unit_costs(state: dict[str, Any]) -> dict[str, float]:
+    """Baz birim fiyat: geciken sevkiyatın tedarikçisi; yoksa en ucuz teklif."""
+    out: dict[str, float] = {}
+    suppliers = state.get("suppliers", [])
+    for comp in state.get("components", []):
+        cid = comp["id"]
+        offers: dict[str, float] = {}
+        for supplier in suppliers:
+            caps = supplier.get("capabilities") or {}
+            if cid in caps:
+                offers[supplier["id"]] = float(caps[cid]["unit_cost"])
+        if not offers:
+            continue
+        delayed = comp.get("in_transit_delayed")
+        primary = delayed.get("supplier_id") if isinstance(delayed, dict) else None
+        out[cid] = offers.get(primary, min(offers.values()))
+    return out
+
+
+def _check(value: float | None, limit: float, lower_is_better: bool) -> bool | None:
+    if value is None:
+        return None
+    if lower_is_better:
+        return value <= limit + _EPS
+    return value >= limit - _EPS
+
+
+def compute_kpis(
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    log: AuditLog,
+    rules: YbsRules | dict[str, Any] | None = None,
+    gov_result: dict[str, Any] | None = None,
+) -> list[Kpi]:
+    """5 operasyonel/yönetişim KPI'ını doğrudan sistem çıktısından hesaplar."""
+    r = resolve_ybs_rules(rules, state)
+    gov = gov_result if gov_result is not None else evaluate_plan_governance(plan, state, r)
+    t = r.kpi_targets
+
+    n_crit = sum(
+        1
+        for c in state.get("components", [])
+        if str(c.get("criticality_level", "")).strip().upper() == "CRITICAL"
+    )
+    crit_stockouts = set(gov["critical_stockout_ids"])
+    stockout_pct = (len(crit_stockouts) / n_crit * 100.0) if n_crit else None
+
+    base_costs = baseline_unit_costs(state)
+    lines = gov["lines"]
+    goods_total = sum(item["amount"] for item in lines)
+    base_total = sum(
+        item["qty"] * base_costs.get(item["component"], item["unit_cost"])
+        for item in lines
+    )
+    cost_deviation = (
+        (goods_total - base_total) / base_total * 100.0
+        if base_total > _EPS
+        else None
+    )
+
+    minutes = log.decision_minutes()
+    accuracy = log.accuracy_pct()
+    auto_share = (
+        sum(1 for item in lines if item["level"] == Level.AUTO) / len(lines) * 100.0
+        if lines
+        else None
+    )
+
+    return [
+        Kpi(
+            name="Kritik Stok Tükenme Oranı",
+            category="Operasyonel",
+            value=stockout_pct,
+            unit="%",
+            target=f"<= %{t['critical_stockout_rate_max_pct']:g}",
+            ok=_check(stockout_pct, t["critical_stockout_rate_max_pct"], lower_is_better=True),
+            formula="tükenme/eksik yaşayan CRITICAL bileşen / toplam CRITICAL bileşen x 100",
+            source="Bileşen sonuç tablosu",
+        ),
+        Kpi(
+            name="Kriz Karar Süresi",
+            category="Süreç",
+            value=minutes,
+            unit="dk",
+            target=f"<= {t['decision_time_max_min']:g} dk",
+            ok=_check(minutes, t["decision_time_max_min"], lower_is_better=True),
+            formula="son karar zamanı - kesinti tespit zamanı",
+            source="Denetim izi (AuditLog)",
+        ),
+        Kpi(
+            name="Acil Maliyet Sapması",
+            category="Finansal",
+            value=cost_deviation,
+            unit="%",
+            target=f"<= %{t['cost_deviation_max_pct']:g}",
+            ok=_check(cost_deviation, t["cost_deviation_max_pct"], lower_is_better=True),
+            formula="(acil plan mal bedeli - baz plan mal bedeli) / baz plan mal bedeli x 100",
+            source="Plan karşılaştırma / baz fiyat",
+        ),
+        Kpi(
+            name="Otonom Karar İsabeti",
+            category="Yönetişim",
+            value=accuracy,
+            unit="%",
+            target=f">= %{t['autonomy_accuracy_min_pct']:g}",
+            ok=_check(accuracy, t["autonomy_accuracy_min_pct"], lower_is_better=False),
+            formula="değiştirilmeyen öneri / toplam öneri x 100",
+            source="Denetim izi (AuditLog)",
+        ),
+        Kpi(
+            name="Otonom Sipariş Payı",
+            category="Yönetişim (Bilgi)",
+            value=auto_share,
+            unit="%",
+            target="bilgi",
+            ok=None,
+            formula="Seviye 0 sipariş satırı / toplam sipariş satırı x 100",
+            source="Satır bazlı onay kuyruğu",
+        ),
+    ]
