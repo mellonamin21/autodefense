@@ -15,7 +15,7 @@ import streamlit as st
 
 from engine.audit import AuditLog
 from engine.governance import Level, component_status, evaluate_plan_governance, usd
-from engine.kpi import compute_kpis
+from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.ybs_rules import YbsRules, resolve_ybs_rules
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
@@ -81,6 +81,7 @@ def render_ybs_dashboard(
     plan: dict[str, Any],
     state: dict[str, Any],
     rules: dict[str, Any],
+    include_transit: bool = False,
 ) -> None:
     """YBS stok ömrü grafiği, iki katmanlı yetki kuyruğu, 5 KPI ve denetim izi panelini çizer."""
     st.divider()
@@ -111,6 +112,25 @@ def render_ybs_dashboard(
             st.metric(f"{status} {k.name}", val_txt, f"Hedef: {k.target}", delta_color="off")
             st.caption(f"Kaynak: {k.source}")
 
+    # Acil Maliyet Sapması takas açıklaması (jüri şeffaflık notu)
+    base_costs = baseline_unit_costs(state)
+    goods_total = sum(item.get("goods_amount", item["amount"]) for item in gov["lines"])
+    base_total = sum(
+        item["qty"] * base_costs.get(item["component"], item["unit_cost"])
+        for item in gov["lines"]
+    )
+    premium = max(0.0, goods_total - base_total)
+    raw_penalty = no_action_penalty_usd(state, include_transit=include_transit)
+    plan_penalty = float(plan.get("penalty_total", 0.0))
+    prevented = max(0.0, raw_penalty - plan_penalty)
+    st.info(
+        f"**Acil Maliyet Sapması Açıklaması:** Baz maliyet, kesintiye uğrayan birincil deniz yolu "
+        f"tedarikçilerinin (SUP-01 / SUP-05) normal birim fiyatıdır ({usd(base_total)}). "
+        f"Hava/kara alternatiflerine geçiş +{usd(premium)} acil tedarik primi oluşturur; "
+        f"bunun karşılığında müdahalesiz senaryodaki **{usd(raw_penalty)}** stok tükenme cezası "
+        f"**{usd(plan_penalty)}** seviyesine indirilir (**{usd(prevented)}** ceza önlendi)."
+    )
+
     # 3. İki Katmanlı Yetki Özeti (Plan Kapısı + Satır Kuyruğu)
     st.markdown("**İki Katmanlı Yetki Özeti (`P-00..P-04` ve `S-00..S-05`)**")
     c1, c2, c3, c4 = st.columns(4)
@@ -134,7 +154,9 @@ def render_ybs_dashboard(
                 "Sipariş": item["key"],
                 "Kritiklik": item["criticality"],
                 "Adet": item["qty"],
-                "Mal Bedeli": usd(item["amount"]),
+                "Mal Bedeli": usd(item["goods_amount"]),
+                "Nakliye Payı": usd(item["shipping_share"]),
+                "Toplam Tutar": usd(item["amount"]),
                 "Rota Riski": f"{item['route_risk']:.2f}",
                 "Yetki Seviyesi": f"{_ICON[item['level']]} {item['label']}",
                 "Onay Mercii": item["owner"],
@@ -144,6 +166,10 @@ def render_ybs_dashboard(
             for item in gov["lines"]
         ]
         st.dataframe(pd.DataFrame(line_rows), width="stretch")
+        st.caption(
+            "Not: Satır yetki tutarı, üstteki tablo ile birebir aynı olacak şekilde "
+            "`Mal Bedeli + Orantılı Sabit Nakliye Payı = Toplam Tutar` olarak hesaplanır."
+        )
 
     # 4. İnsan-Döngüde Onay, Gerekçeli Override ve 30 dk Otonom Geri Alma
     st.markdown("**İnsan-Döngüde Onay, Gerekçeli Override ve Denetim İzi**")

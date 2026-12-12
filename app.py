@@ -175,4 +175,4 @@ st.caption(
     f'(maliyet, gecikme cezası dahil etkin birim maliyettir).'
 )
 
-render_ybs_dashboard(p, state, rules)
+render_ybs_dashboard(p, state, rules, include_transit=include_transit)

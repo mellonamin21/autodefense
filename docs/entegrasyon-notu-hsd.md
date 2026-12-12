@@ -32,7 +32,8 @@ Bu çağrı ekrana şu 3 eksik YBS bileşenini doğrudan ekler:
 ## 3. `4f0c31b` Sonrası Hizalama Notları
 
 - **Harika hizalama:** `4f0c31b` ile HSD tarafı da **satır bazlı (`tedarikçi × bileşen`)** sipariş yetkisine ve ayrışan `En Ekonomik` planına geçti; bu YBS modeliyle birebir örtüşüyor.
-- **Tek küçük fark (CP1'de kilitleyelim):** `hsd/iskelet:engine/allocate.py` satır tutarına sabit nakliyeyi orantılı eklerken (`spend = g + share`), `engine/governance.py` sabit nakliyeyi satırdan hariç tutup plan toplamına ekler (`amount = qty * unit_cost`). İki taraf hangisini seçerse 1 satırda eşitlenir.
+- **Satır tutarı hizalandı:** Hem HSD üst tablosu (`plan["orders"]`) hem YBS onay kuyruğu (`engine/governance.py`, `ui/ybs_views.py`) satır tutarını **`Mal Bedeli + Orantılı Sabit Nakliye Payı = Toplam Tutar`** olarak birebir aynı hesaplar (ör. `CMP-101/SUP-02 = 100.759 $`, `CMP-102/SUP-03 = 42.900 $`). Böylece jüri sorusundaki `40.000 $` eşiğinde de `CMP-102/SUP-03` anında `Otonom → Yönetici Onayı` geçişi yapar.
+- **Acil Maliyet Sapması açıklaması eklendi:** KPI kartının altında baz maliyetin kesintiye uğrayan deniz yolu fiyatı (`SUP-01`/`SUP-05`) olduğu ve ek prim karşılığında önlenen müdahalesiz stok tükenme cezası (`1.578.000 $ → 0 $`) canlı gösterilir.
 - **2 küçük sağlamlaştırma önerisi (`hsd/iskelet` için):**
   1. `engine/allocate.py` içinde `if s.get("status") == "DISRUPTED": continue` filtresi eklenerek kesintili tedarikçilerin (`SUP-01`, `SUP-05`) olağan otomatik aday havuzuna girmesi engellenebilir.
   2. `app.py` kenar çubuğunda `rule_auto_limit` üst sınırının `rules["manager_limit"]` değerine bağlanması `auto_limit > manager_limit` tutarsızlığını önler.

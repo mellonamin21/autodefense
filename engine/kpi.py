@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +44,29 @@ def baseline_unit_costs(state: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+def no_action_penalty_usd(state: dict[str, Any], include_transit: bool = False) -> float:
+    """Hiç acil sipariş verilmezse hedef kapsama süresinde oluşacak toplam tükenme cezası."""
+    total = 0.0
+    for comp in state.get("components", []):
+        stock = float(comp["current_stock"])
+        cons = float(comp["daily_consumption"])
+        horizon = int(math.ceil(float(comp["target_coverage_days"])))
+        pen = float(comp["daily_stockout_penalty_usd"])
+        if cons <= 0 or horizon <= 0:
+            continue
+        arrivals: list[tuple[float, float]] = []
+        transit = comp.get("in_transit_delayed")
+        if include_transit and isinstance(transit, dict):
+            arrivals.append((float(transit["revised_eta_days"]), float(transit["quantity"])))
+        days = 0.0
+        for d in range(1, horizon + 1):
+            inv = stock + sum(q for ar, q in arrivals if ar <= d) - cons * d
+            if inv < 0:
+                days += min(1.0, -inv / cons)
+        total += days * pen
+    return total
+
+
 def _check(value: float | None, limit: float, lower_is_better: bool) -> bool | None:
     if value is None:
         return None
@@ -73,7 +97,7 @@ def compute_kpis(
 
     base_costs = baseline_unit_costs(state)
     lines = gov["lines"]
-    goods_total = sum(item["amount"] for item in lines)
+    goods_total = sum(item.get("goods_amount", item["amount"]) for item in lines)
     base_total = sum(
         item["qty"] * base_costs.get(item["component"], item["unit_cost"])
         for item in lines
