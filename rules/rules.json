@@ -58,5 +58,14 @@
       "3 plan üretimi ve çok kriterli skorlama": 1,
       "İki katmanlı yetki kapısı (S/P kuralları)": 1
     }
-  }
+  },
+  "cumulative_authority": {
+    "enforce_same_supplier": true,
+    "enforce_same_component": true,
+    "enforce_total_auto_commitment": true,
+    "supplier_concentration_warning_pct": 60,
+    "component_concentration_warning_pct": 50
+  },
+  "budget_scenario_overrun_steps_pct": [0, 5, 10, 15, 20, 30],
+  "deadline_safety_buffer_days": 0.5
 }

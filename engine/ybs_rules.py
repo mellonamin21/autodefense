@@ -71,6 +71,13 @@ class YbsRules:
     profiles: dict[str, dict[str, float]]
     sla_minutes: dict[int, int]
     kpi_targets: dict[str, float]
+    enforce_same_supplier_cumulative: bool = True
+    enforce_same_component_cumulative: bool = True
+    enforce_total_auto_cumulative: bool = True
+    supplier_concentration_warning_pct: float = 60.0
+    component_concentration_warning_pct: float = 50.0
+    budget_scenario_steps_pct: tuple[float, ...] = (0.0, 5.0, 10.0, 15.0, 20.0, 30.0)
+    deadline_safety_buffer_days: float = 0.5
 
     def sla_for(self, level: int) -> int:
         """Verilen yetki seviyesi (0/1/2) için SLA süresini (dakika) döndürür."""
@@ -153,6 +160,19 @@ def resolve_ybs_rules(
             raise ValueError(f"Profil '{name}' ağırlık toplamı 1.0 olmalı (bulunan: {total_w:.4f}).")
         profiles[str(name)] = norm
 
+    cum_cfg = merged.get("cumulative_authority") or {}
+    if not isinstance(cum_cfg, dict):
+        raise ValueError("cumulative_authority bir sözlük olmalıdır.")
+    raw_steps = merged.get("budget_scenario_overrun_steps_pct", [0, 5, 10, 15, 20, 30])
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise ValueError("budget_scenario_overrun_steps_pct boş olmayan liste olmalıdır.")
+    budget_steps = tuple(float(x) for x in raw_steps)
+    if any(s < 0 for s in budget_steps):
+        raise ValueError("Bütçe senaryo adımları negatif olamaz.")
+    if not any(math.isclose(s, 0.0, abs_tol=1e-9) for s in budget_steps):
+        budget_steps = (0.0, *budget_steps)
+    safety_buffer = float(merged.get("deadline_safety_buffer_days", 0.5))
+
     resolved = YbsRules(
         total_budget=float(merged["total_budget"]),
         auto_limit=float(merged["auto_limit"]),
@@ -168,6 +188,13 @@ def resolve_ybs_rules(
         profiles=profiles,
         sla_minutes=sla_minutes,
         kpi_targets={str(k): float(v) for k, v in merged["kpi_targets"].items()},
+        enforce_same_supplier_cumulative=bool(cum_cfg.get("enforce_same_supplier", True)),
+        enforce_same_component_cumulative=bool(cum_cfg.get("enforce_same_component", True)),
+        enforce_total_auto_cumulative=bool(cum_cfg.get("enforce_total_auto_commitment", True)),
+        supplier_concentration_warning_pct=float(cum_cfg.get("supplier_concentration_warning_pct", 60.0)),
+        component_concentration_warning_pct=float(cum_cfg.get("component_concentration_warning_pct", 50.0)),
+        budget_scenario_steps_pct=budget_steps,
+        deadline_safety_buffer_days=safety_buffer,
     )
 
     if resolved.total_budget < 0:
@@ -184,5 +211,7 @@ def resolve_ybs_rules(
         raise ValueError("Stok ömrü eşikleri 0 < kritik <= uyarı şeklinde olmalı.")
     if resolved.revert_window_min < 0:
         raise ValueError("Otonom geri alma penceresi negatif olamaz.")
+    if resolved.deadline_safety_buffer_days < 0:
+        raise ValueError("Karar son saati güvenlik tamponu negatif olamaz.")
 
     return resolved

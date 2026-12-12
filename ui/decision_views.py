@@ -1,0 +1,492 @@
+"""ui/decision_views.py - Kapalı döngü override, bütçe eğrisi, kök neden, SLA, kısmi onay ve karar son saati ekranı."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from engine.audit import UI_HUMAN_ROLES, AuditLog
+from engine.deadline import analyze_decision_deadlines
+from engine.governance import LEVEL_LABELS, Level, evaluate_plan_governance, usd
+from engine.override import (
+    OverridePreview,
+    OverrideRequest,
+    PlanDiff,
+    PlanSession,
+    commit_override,
+    preview_override,
+)
+from engine.replan import (
+    LineAction,
+    LineDecision,
+    ReplanPreview,
+    commit_partial_replan,
+    preview_partial_replan,
+)
+from engine.tradeoff import (
+    BudgetTradeoffAnalysis,
+    compute_inaction_analysis,
+    decompose_stockout_root_causes,
+    run_budget_scenarios,
+)
+from engine.workflow import ApprovalWorkflow
+from engine.ybs_rules import resolve_ybs_rules
+
+
+def _sim_now() -> datetime:
+    if "ds_clock_base" not in st.session_state:
+        st.session_state["ds_clock_base"] = datetime.now(timezone.utc)
+        st.session_state["ds_clock_offset_min"] = 0
+    return st.session_state["ds_clock_base"] + timedelta(minutes=st.session_state["ds_clock_offset_min"])
+
+
+def _render_plan_diff(diff: PlanDiff, title: str) -> None:
+    st.markdown(f"#### {title}")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Toplam Maliyet", usd(diff.total_cost_after), f"{diff.total_cost_delta:+,.0f} $", delta_color="inverse")
+    c2.metric("Sabit Nakliye", usd(diff.fixed_shipping_after), f"{diff.fixed_shipping_delta:+,.0f} $", delta_color="inverse")
+    c3.metric("Kritik Stoksuz Gün", f"{diff.critical_stockout_days_after:.1f} g", f"{diff.critical_stockout_days_delta:+.1f} g", delta_color="inverse")
+    c4.metric("Karşılanamayan Talep", f"{diff.unmet_total_after} adet", f"{diff.unmet_delta:+d} adet", delta_color="inverse")
+
+    c5, c6, c7, c8 = st.columns(4)
+    c5.metric("Malzeme Maliyeti", usd(diff.goods_cost_after), f"{diff.goods_cost_delta:+,.0f} $", delta_color="inverse")
+    c6.metric("Rota Riski", f"{diff.avg_route_risk_after:.2f}", f"{diff.route_risk_delta:+.2f}", delta_color="inverse")
+    c7.metric("Bütçe Aşımı (%)", f"%{diff.budget_overrun_pct_after:.1f}", f"{diff.budget_overrun_delta:+.1f}", delta_color="inverse")
+    c8.markdown(
+        f"**Yetki Değişimi**  \n{LEVEL_LABELS[diff.effective_level_before]} → **{LEVEL_LABELS[diff.effective_level_after]}**"
+    )
+
+    if diff.newly_triggered_rules:
+        st.warning("**Yeni Tetiklenen Kurallar:**\n" + "\n".join(f"- {x}" for x in diff.newly_triggered_rules))
+    if diff.resolved_rules:
+        st.success("**Çözülen Kurallar:**\n" + "\n".join(f"- {x}" for x in diff.resolved_rules))
+
+
+def _budget_curve_figure(analysis: BudgetTradeoffAnalysis) -> go.Figure:
+    pts = analysis.points
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=[p.budget_usd for p in pts],
+            y=[p.critical_stockout_days for p in pts],
+            mode="lines+markers+text",
+            name="Kritik Stoksuz Gün",
+            text=[f"+%{p.step_pct:g}" for p in pts],
+            textposition="top center",
+            line={"color": "#d62728", "width": 3},
+            marker={"size": 10},
+            hovertext=[
+                (
+                    f"<b>Bütçe (+%{p.step_pct:g}): {usd(p.budget_usd)}</b><br>"
+                    f"Toplam Maliyet: {usd(p.total_cost)} (Nakliye: {usd(p.fixed_shipping_total)})<br>"
+                    f"Kritik Stoksuz Gün: {p.critical_stockout_days:.1f} gün<br>"
+                    f"Kurtarılan Gün: {p.saved_critical_stockout_days:.1f} gün<br>"
+                    f"Karşılanamayan: {p.total_unmet_qty} adet<br>"
+                    f"Yetki: {LEVEL_LABELS[p.effective_level]}"
+                )
+                for p in pts
+            ],
+            hoverinfo="text",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            x=[p.budget_usd for p in pts],
+            y=[p.total_unmet_qty for p in pts],
+            name="Karşılanamayan Talep (adet)",
+            yaxis="y2",
+            opacity=0.25,
+            marker_color="#1f77b4",
+        )
+    )
+    fig.update_layout(
+        title="Bütçe – Kritik Tükenme Ödünleşim Eğrisi",
+        xaxis_title="Bütçe Seviyesi ($)",
+        yaxis={"title": "Kritik Stoksuz Gün", "rangemode": "tozero"},
+        yaxis2={"title": "Karşılanamayan Talep (Adet)", "overlaying": "y", "side": "right", "rangemode": "tozero"},
+        legend={"orientation": "h", "y": 1.12},
+        height=390,
+        margin={"l": 35, "r": 35, "t": 55, "b": 35},
+    )
+    return fig
+
+
+def render_decision_support_suite(
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    rules: dict[str, Any],
+    *,
+    include_transit: bool = False,
+) -> None:
+    """Bütünleşik Karar Destek Paneli: Override Fark, Bütçe Eğrisi, Kök Neden, SLA, Kısmi Onay, Karar Son Saati."""
+    st.divider()
+    st.subheader("Akıllı Kriz Karar Destek ve Yönetişim Merkezi")
+
+    r = resolve_ybs_rules(rules, state)
+    plan_sig = (
+        plan.get("name"),
+        round(float(plan.get("spend", 0.0)), 2),
+        len(plan.get("lines", [])),
+        state.get("scenario_id"),
+    )
+    if st.session_state.get("ds_plan_sig") != plan_sig or "ds_session" not in st.session_state:
+        st.session_state["ds_plan_sig"] = plan_sig
+        st.session_state["ds_session"] = PlanSession(active_plan=plan)
+        st.session_state["ds_override_preview"] = None
+        st.session_state["ds_replan_preview"] = None
+        st.session_state["ds_approved_keys"] = set()
+        st.session_state["ds_excluded_pairs"] = set()
+        st.session_state["ds_clock_base"] = datetime.now(timezone.utc)
+        st.session_state["ds_clock_offset_min"] = 0
+        st.session_state["ds_workflow"] = ApprovalWorkflow(plan, state, r, clock=_sim_now)
+
+    session: PlanSession = st.session_state["ds_session"]
+    active_plan = session.active_plan
+    log: AuditLog = st.session_state.get("ybs_audit_log") or AuditLog(
+        requires_reason=r.override_requires_reason,
+        revert_window_min=r.revert_window_min,
+        clock=_sim_now,
+    )
+    wf: ApprovalWorkflow = st.session_state["ds_workflow"]
+    gov = evaluate_plan_governance(active_plan, state, r)
+    sla_snaps = wf.check_slas(audit_log=log)
+
+    t_mgr, t_crisis, t_jury = st.tabs(
+        [
+            "👤 Tedarik Yöneticisi (Override, Kısmi Onay & Son Saat)",
+            "🚨 Kriz Masası (Bütçe Eğrisi, Kök Neden & SLA)",
+            "🔎 Jüri & Teknik Değerlendirme (Kümülatif Yetki & Yoğunlaşma)",
+        ]
+    )
+
+    # ------------------------------------------------------------------
+    # 1. TEDARİK YÖNETİCİSİ
+    # ------------------------------------------------------------------
+    with t_mgr:
+        st.markdown("### 1) Kapalı Döngü Override ve Canlı Plan Fark Önizlemesi")
+        lines = active_plan.get("lines", [])
+        if lines:
+            line_keys = [f"{l['component']}/{l['supplier']}" for l in lines]
+            oc1, oc2, oc3, oc4 = st.columns(4)
+            sel_key = oc1.selectbox("Override Edilecek Satır", line_keys, key="ds_ov_line")
+            sel_line = next(l for l in lines if f"{l['component']}/{l['supplier']}" == sel_key)
+            alt_sups = [
+                s["id"]
+                for s in state.get("suppliers", [])
+                if sel_line["component"] in (s.get("capabilities") or {})
+            ]
+            new_sup = oc2.selectbox(
+                "Yeni Tedarikçi",
+                alt_sups,
+                index=alt_sups.index(sel_line["supplier"]) if sel_line["supplier"] in alt_sups else 0,
+                key="ds_ov_sup",
+            )
+            new_qty = oc3.number_input("Yeni Miktar", 0, 1000, int(sel_line["qty"]), step=5, key="ds_ov_qty")
+            reopt = oc4.checkbox("Kalanı Yeniden Optimize Et", value=True, key="ds_ov_reopt")
+
+            oa1, oa2 = st.columns([1, 2])
+            ov_actor = oa1.selectbox("Karar Veren Rol", list(UI_HUMAN_ROLES), key="ds_ov_actor")
+            ov_reason = oa2.text_input(
+                "Override Gerekçesi (onay için zorunlu)",
+                placeholder="Örn. Rota riskini düşürmek için SUP-02 hava kargo seçildi",
+                key="ds_ov_reason",
+            )
+
+            if st.button("Override Etkisini Hesapla (Önizle)", key="ds_ov_preview_btn"):
+                try:
+                    req = OverrideRequest(
+                        component_id=sel_line["component"],
+                        old_supplier_id=sel_line["supplier"],
+                        new_supplier_id=new_sup,
+                        new_quantity=int(new_qty),
+                        actor=ov_actor,
+                        reason=ov_reason,
+                        reoptimize_remaining=reopt,
+                        include_transit=include_transit,
+                    )
+                    st.session_state["ds_override_preview"] = preview_override(
+                        active_plan, state, rules, req, audit_log=log
+                    )
+                except ValueError as err:
+                    st.error(str(err))
+
+            ov_prev: OverridePreview | None = st.session_state.get("ds_override_preview")
+            if ov_prev is not None and not ov_prev.committed:
+                _render_plan_diff(ov_prev.diff, "Override Fark Önizlemesi (Henüz Kaydedilmedi)")
+                b1, b2 = st.columns(2)
+                if b1.button("Override Değişikliğini Onayla ve Uygula", key="ds_ov_commit_btn", type="primary"):
+                    try:
+                        refreshed_req = OverrideRequest(
+                            component_id=ov_prev.request.component_id,
+                            old_supplier_id=ov_prev.request.old_supplier_id,
+                            new_supplier_id=ov_prev.request.new_supplier_id,
+                            new_quantity=ov_prev.request.new_quantity,
+                            actor=ov_actor,
+                            reason=ov_reason,
+                            reoptimize_remaining=ov_prev.request.reoptimize_remaining,
+                            include_transit=include_transit,
+                        )
+                        refreshed = preview_override(active_plan, state, rules, refreshed_req, audit_log=log)
+                        commit_override(session, refreshed, state, rules, log)
+                        st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
+                        st.session_state["ds_override_preview"] = None
+                        st.success("Override atomik olarak uygulandı ve denetim izine kaydedildi.")
+                        st.rerun()
+                    except ValueError as err:
+                        st.error(str(err))
+                if b2.button("Önizlemeyi İptal Et", key="ds_ov_cancel_btn"):
+                    st.session_state["ds_override_preview"] = None
+                    st.rerun()
+
+        st.divider()
+        st.markdown("### 2) Satır Bazında Kısmi Onay, Ret ve Yeniden Planlama")
+        if lines:
+            rp_decs: list[LineDecision] = []
+            for ln in lines[:12]:
+                k = f"{ln['component']}/{ln['supplier']}"
+                rc1, rc2, rc3 = st.columns([2, 1, 2])
+                rc1.write(f"**{k}** ({ln['qty']} adet · {usd(ln['qty'] * ln['unit_cost'])})")
+                act_s = rc2.selectbox("Karar", [a.value for a in LineAction], index=2, key=f"ds_rp_act_{k}", label_visibility="collapsed")
+                r_txt = rc3.text_input("Gerekçe", placeholder="Ret gerekçesi", key=f"ds_rp_rsn_{k}", label_visibility="collapsed")
+                rp_decs.append(LineDecision(k, LineAction(act_s), r_txt))
+
+            if st.button("Kısmi Kararı Önizle ve Kalanı Yeniden Planla", key="ds_rp_prev_btn"):
+                try:
+                    st.session_state["ds_replan_preview"] = preview_partial_replan(
+                        active_plan,
+                        rp_decs,
+                        state,
+                        rules,
+                        previously_approved_keys=st.session_state["ds_approved_keys"],
+                        existing_excluded_pairs=frozenset(st.session_state["ds_excluded_pairs"]),
+                        include_transit=include_transit,
+                    )
+                except ValueError as err:
+                    st.error(str(err))
+
+            rp_prev: ReplanPreview | None = st.session_state.get("ds_replan_preview")
+            if rp_prev is not None and not rp_prev.committed:
+                _render_plan_diff(rp_prev.diff, "Kısmi Yeniden Planlama Önizlemesi")
+                st.info(
+                    f"Onaylanıp Korunan: {len(rp_prev.approved_keys)} | Reddedilen: {len(rp_prev.rejected_keys)} | "
+                    f"Bekleyen: {len(rp_prev.pending_keys)} | Yeni Alternatif: {len(rp_prev.newly_created_keys)}"
+                )
+                rp_actor = st.selectbox("Kısmi Onay Aktörü", list(UI_HUMAN_ROLES), key="ds_rp_actor")
+                if st.button("Kısmi Planı Uygula", key="ds_rp_commit_btn", type="primary"):
+                    try:
+                        commit_partial_replan(session, rp_prev, state, rules, log, actor=rp_actor)
+                        st.session_state["ds_approved_keys"].update(rp_prev.approved_keys)
+                        for rk in rp_prev.rejected_keys:
+                            cid, sid = rk.split("/", 1)
+                            st.session_state["ds_excluded_pairs"].add((cid, sid))
+                        st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
+                        st.session_state["ds_replan_preview"] = None
+                        st.success("Kısmi onay/ret uygulandı ve kalan talep yeniden planlandı.")
+                        st.rerun()
+                    except ValueError as err:
+                        st.error(str(err))
+
+        st.divider()
+        st.markdown("### 3) Karar Son Saati ve Erteleme Maliyeti (Plan A / B / C)")
+        dl = analyze_decision_deadlines(
+            state, rules, profile_name=active_plan.get("name", "Dengeli (önerilen)"), include_transit=include_transit
+        )
+        if not dl.data_sufficient:
+            st.warning(dl.data_note)
+        else:
+            st.caption(f"{dl.data_note} · Güvenlik tamponu: **{dl.safety_buffer_days} gün**")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Bileşen": d.component_id,
+                            "Kritiklik": d.criticality,
+                            "Stok Ömrü (gün)": d.days_of_supply,
+                            "En Hızlı Tedarikçi": f"{d.fastest_supplier_id} ({d.fastest_lead_time_days}g)" if d.fastest_supplier_id else "-",
+                            "En Geç Güvenli Gün": d.latest_safe_order_day,
+                            "Aciliyet": d.urgency_label,
+                            "1 Gün Ertelenirse Kaybedilen": ", ".join(d.options_lost_if_delayed_1d) or "-",
+                        }
+                        for d in dl.component_deadlines[:15]
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Karar Zamanlaması": p.label,
+                            "Toplam Maliyet ($)": p.total_cost,
+                            "Maliyet Farkı ($)": p.cost_delta_vs_today,
+                            "Kritik Stoksuz Gün": p.critical_stockout_days,
+                            "14G Duruş Cezası ($)": p.penalty_total,
+                            "Kaybedilen Güvenli Seçenek": p.lost_safe_options_count,
+                            "Yetki": LEVEL_LABELS[p.effective_level],
+                        }
+                        for p in dl.delay_scenarios
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+
+    # ------------------------------------------------------------------
+    # 2. KRİZ MASASI SORUMLUSU
+    # ------------------------------------------------------------------
+    with t_crisis:
+        st.markdown("### 1) Bütçe – Kritik Tükenme Ödünleşim Eğrisi")
+        tradeoff = run_budget_scenarios(
+            state, rules, profile_name=active_plan.get("name", "Dengeli (önerilen)"), include_transit=include_transit
+        )
+        st.info(tradeoff.recommendation_note)
+        st.plotly_chart(_budget_curve_figure(tradeoff), width="stretch")
+
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Bütçe Artışı": f"+%{p.step_pct:g}",
+                        "Bütçe ($)": p.budget_usd,
+                        "Plan Maliyeti ($)": p.total_cost,
+                        "Sabit Nakliye ($)": p.fixed_shipping_total,
+                        "Kritik Stoksuz Gün": p.critical_stockout_days,
+                        "Kurtarılan Kritik Gün": p.saved_critical_stockout_days,
+                        "Karşılanamayan": p.total_unmet_qty,
+                        "14G Ceza ($)": p.penalty_total,
+                        "Yetki": LEVEL_LABELS[p.effective_level],
+                    }
+                    for p in tradeoff.points
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
+        sel_step = st.selectbox(
+            "Detayını Görmek İçin Bütçe Noktası Seçin",
+            [p.step_pct for p in tradeoff.points],
+            format_func=lambda s: f"Mevcut Bütçe +%{s:g} ({usd(r.total_budget * (1 + s / 100.0))})",
+            key="ds_budget_pt_sel",
+        )
+        sel_pt = next(p for p in tradeoff.points if p.step_pct == sel_step)
+        with st.expander(f"Seçili Bütçe Noktası Plan Detayı (+%{sel_pt.step_pct:g})"):
+            st.write("**Tetiklenen Plan Kuralları:**", " | ".join(sel_pt.triggered_rules) or "P-00")
+            if sel_pt.plan.get("lines"):
+                st.dataframe(pd.DataFrame(sel_pt.plan["lines"]), width="stretch", hide_index=True)
+
+        st.divider()
+        st.markdown("### 2) Karşı-Olgusal Tükenme Kök Neden Ayrıştırması")
+        rcs = decompose_stockout_root_causes(
+            active_plan, state, rules, profile_name=active_plan.get("name"), include_transit=include_transit
+        )
+        if not rcs:
+            st.success("Aktif planda stok tükenmesi veya karşılanamayan talep yok.")
+        else:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Bileşen": rc.component_id,
+                            "Kritiklik": rc.criticality,
+                            "Stoksuz Gün": rc.base_stockout_days,
+                            "Karşılanamayan": rc.base_unmet_qty,
+                            "Kök Neden": rc.primary_cause,
+                            "Bütçe Çözebilir mi?": "Evet" if rc.solvable_by_budget else "Hayır",
+                            "Açıklama": rc.explanation,
+                        }
+                        for rc in rcs
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+
+        st.divider()
+        st.markdown("### 3) Eylemsizlik Maliyeti ve Net Ekonomik Fayda")
+        inact = compute_inaction_analysis(active_plan, state, include_transit=include_transit)
+        ic1, ic2, ic3, ic4 = st.columns(4)
+        ic1.metric("Eylemsizlik Kritik Gün", f"{inact.inaction_critical_stockout_days:.1f} g")
+        ic2.metric("Önlenen Kritik Gün", f"{inact.avoided_critical_stockout_days:.1f} g")
+        ic3.metric("Ek Acil Maliyet", usd(inact.additional_emergency_cost_usd))
+        ic4.metric(
+            "Net Ekonomik Fayda",
+            usd(inact.real_net_benefit_usd) if inact.real_net_benefit_usd is not None else "Tanımsız",
+        )
+        st.caption(inact.penalty_data_note)
+
+        st.divider()
+        st.markdown("### 4) Onay Yaşam Döngüsü, Deterministik SLA ve Eskalasyon")
+        sc1, sc2, sc3, sc4 = st.columns([2, 1, 1, 1])
+        sc1.write(f"Simüle SLA saati: **+{st.session_state.get('ds_clock_offset_min', 0)} dk**")
+        if sc2.button("+5 dk", key="ds_clk_5"):
+            st.session_state["ds_clock_offset_min"] += 5
+            st.rerun()
+        if sc3.button("+15 dk", key="ds_clk_15"):
+            st.session_state["ds_clock_offset_min"] += 15
+            st.rerun()
+        if sc4.button("+35 dk", key="ds_clk_35"):
+            st.session_state["ds_clock_offset_min"] += 35
+            st.rerun()
+
+        if sla_snaps:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Hedef": s.target_id,
+                            "Durum": s.status.value,
+                            "Aktif Yetki": LEVEL_LABELS[s.current_level],
+                            "SLA (dk)": s.sla_minutes,
+                            "Kalan (dk)": s.remaining_minutes,
+                            "İhlal": "EVET" if s.is_breached else "Hayır",
+                            "Not": s.message,
+                        }
+                        for s in sla_snaps
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+
+    # ------------------------------------------------------------------
+    # 3. JÜRİ & TEKNİK DEĞERLENDİRMESİ
+    # ------------------------------------------------------------------
+    with t_jury:
+        st.markdown("### Kümülatif Yetki (S-06 / S-07 / S-08) ve Tedarikçi Yoğunlaşması")
+        conc = gov["concentration"]
+        jc1, jc2, jc3 = st.columns(3)
+        jc1.metric("En Yüksek Tedarikçi Payı", f"%{conc.max_supplier_share_pct:.1f}")
+        jc2.metric("Tedarikçi HHI", f"{conc.supplier_hhi:.0f}")
+        jc3.metric("Kümülatif Yetki İhlali", f"{len(gov['cumulative_violations'])} kural")
+
+        if gov["cumulative_violations"]:
+            st.warning(
+                "**Tetiklenen Kümülatif Yetki Kuralları:**\n"
+                + "\n".join(f"- {v['message']}" for v in gov["cumulative_violations"])
+            )
+        if conc.warnings:
+            st.info("\n".join(f"- {w}" for w in conc.warnings))
+        if conc.suppliers:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Tedarikçi": s.supplier_id,
+                            "Satır Sayısı": s.line_count,
+                            "Mal Bedeli ($)": s.goods_total,
+                            "Sabit Nakliye (Tek Kez $)": s.fixed_shipping,
+                            "Toplam Taahhüt ($)": s.total_commitment,
+                            "Pay (%)": s.share_pct,
+                        }
+                        for s in conc.suppliers
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )

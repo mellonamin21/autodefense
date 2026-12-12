@@ -19,6 +19,7 @@ from engine.loader import (
 from engine.plans import build_all_plans
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.ybs_rules import resolve_ybs_rules
+from ui.decision_views import render_decision_support_suite
 from ui.ybs_views import render_ybs_dashboard
 
 ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
@@ -222,6 +223,12 @@ for c in state["components"]:
     if "current_stock" in ed:
         c["current_stock"] = int(ed["current_stock"])
 
+# Preset ile gelen bileşen bazlı kapasite şokları (tedarikçi % kaydırıcısından ÖNCE uygulanır)
+for (sid, cid), v in st.session_state.get("cap_over", {}).items():
+    for s in state["suppliers"]:
+        if s["id"] == sid and cid in s["capabilities"]:
+            s["capabilities"][cid]["max_capacity"] = v
+
 for s in state["suppliers"]:
     ed = sup_edits.get(s["id"], {})
     if "lead_time_days" in ed:
@@ -233,12 +240,6 @@ for s in state["suppliers"]:
     for cap in s["capabilities"].values():
         cap["max_capacity"] = int(round(cap["max_capacity"] * cap_mult / 100))
         cap["unit_cost"] = round(cap["unit_cost"] * cost_mult / 100, 2)
-
-# Preset ile gelen bileşen bazlı kapasite şokları
-for (sid, cid), v in st.session_state.get("cap_over", {}).items():
-    for s in state["suppliers"]:
-        if s["id"] == sid and cid in s["capabilities"]:
-            s["capabilities"][cid]["max_capacity"] = v
 
 with sb.expander("Seçilen bileşen parametreleri", expanded=True):
     comp_map = {c["id"]: c for c in state["components"]}
@@ -592,4 +593,11 @@ render_ybs_dashboard(
     base_state=base,
     base_rules=base_rules,
     is_synthetic=is_synth,
+)
+
+render_decision_support_suite(
+    p,
+    state,
+    rules,
+    include_transit=include_transit,
 )

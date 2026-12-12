@@ -341,8 +341,8 @@ def test_kpi_gercek_veri(scenario, rules):
     assert kpis["Kriz Karar Süresi"].ok is True
     assert kpis["Acil Maliyet Sapması"].value == pytest.approx((295 - 210) / 210 * 100.0)
     assert kpis["Acil Maliyet Sapması"].ok is False
-    assert kpis["Otonom Karar İsabeti"].value == pytest.approx(100.0)
-    assert kpis["Otonom Karar İsabeti"].ok is True
+    assert kpis["Otonom Öneri Kabul Oranı"].value == pytest.approx(100.0)
+    assert kpis["Otonom Öneri Kabul Oranı"].ok is True
     assert kpis["Otonom Sipariş Payı"].value == pytest.approx(100.0)
     assert kpis["Otonom Sipariş Payı"].ok is None
 
@@ -353,7 +353,7 @@ def test_kpi_bos_plan(scenario, rules):
     assert kpis["Acil Maliyet Sapması"].value is None
     assert kpis["Otonom Sipariş Payı"].value is None
     assert kpis["Kriz Karar Süresi"].value is None
-    assert kpis["Otonom Karar İsabeti"].value is None
+    assert kpis["Otonom Öneri Kabul Oranı"].value is None
 
 
 # ---------------------------------------------------------------------------
