@@ -31,7 +31,7 @@ def render_process_transformation(
     r: YbsRules,
 ) -> None:
     st.divider()
-    st.subheader("YBS: Süreç Dönüşümü (As-Is → To-Be), Canlı Yetki Matrisi ve KPI Tanımları")
+    st.subheader("YBS: Süreç Dönüşümü (As-Is → To-Be) ve Canlı Yetki Matrisi")
 
     eff = effective_lines(gov, r.auto_limit)
     active = max([gov["plan_level"], *(i["effective_level"] for i in eff)]) if eff else gov["plan_level"]
@@ -117,27 +117,4 @@ def render_process_transformation(
         f"Plan kapısı: **{_ICON[gov['plan_level']]} {gov['plan_label']}** · "
         f"Plan toplamı {usd(plan_total_amount)} / acil bütçe {usd(r.total_budget)} · "
         f"bütçe aşımı %{gov['budget_overrun_pct']:.1f}."
-    )
-
-    t = r.kpi_targets
-    st.markdown("**KPI tanımları ve hedefleri**")
-    st.dataframe(
-        pd.DataFrame([
-            {"KPI": "Kritik Stok Tükenme Oranı (Stock-out Rate)",
-             "Tanım / formül": "Tükenme yaşayan veya karşılanamayan CRITICAL bileşen sayısı ÷ toplam CRITICAL bileşen × 100",
-             "Hedef": f"≤ %{t['critical_stockout_rate_max_pct']:g}"},
-            {"KPI": "Ortalama Kriz Tepki / Karar Süresi",
-             "Tanım / formül": "Tüm zorunlu onaylar tamamlandığında (son onay zamanı − kesinti tespit zamanı, AuditLog)",
-             "Hedef": f"≤ {t['decision_time_max_min']:g} dk"},
-            {"KPI": "Acil Tedarik Maliyet Sapması (%)",
-             "Tanım / formül": "(Acil plan toplam maliyeti [mal + sabit nakliye] − baz mal bedeli) ÷ baz mal bedeli × 100",
-             "Hedef": f"≤ %{t['cost_deviation_max_pct']:g}"},
-            {"KPI": "Otonom Öneri Kabul / Override Oranı",
-             "Tanım / formül": "Değiştirilmeden kabul edilen tekil öneri ÷ toplam tekil öneri × 100 (saha doğrulaması değildir)",
-             "Hedef": f"≥ %{t['autonomy_accuracy_min_pct']:g}"},
-            {"KPI": "Otonom Sipariş Payı (bilgi)",
-             "Tanım / formül": "Otonom yürütülebilir Seviye 0 satır sayısı ÷ toplam sipariş satırı × 100",
-             "Hedef": "bilgi"},
-        ]),
-        width="stretch", hide_index=True,
     )

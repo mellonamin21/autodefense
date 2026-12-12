@@ -283,3 +283,52 @@ def test_app_renders_all_scenario_views_and_zero_capacity_safe():
     at.sidebar.text_input(key="syn_scen_q").set_value("SYN-SCEN-057").run()
     at.sidebar.button[0].click().run()
     assert not at.exception
+
+
+def test_ux_audit_regressions_fixed():
+    from engine.tradeoff import run_budget_scenarios
+
+    # 1) Bütçe eğrisi +%30'da hâlâ 2 kritik gün varken yanlış plato iddiası yazmamalı
+    orig = load_state()
+    rules = load_rules(orig)
+    td = run_budget_scenarios(orig, rules, profile_name="Dengeli (önerilen)")
+    assert td.points[-1].critical_stockout_days > 0
+    assert "ek kritik gün kazandırmaz" not in td.recommendation_note
+
+    # 2) Sıfır kapasite durumunda route_shifts "sipariş ihtiyacı kalmadı" dememeli
+    base_bal = {p["name"]: p for p in build_all_plans(clone(orig), dict(rules), False)}["Dengeli (önerilen)"]
+    s_zero = clone(orig)
+    for sup in s_zero["suppliers"]:
+        for cap in sup["capabilities"].values():
+            cap["max_capacity"] = 0
+    zero_bal = {p["name"]: p for p in build_all_plans(s_zero, dict(rules), False)}["Dengeli (önerilen)"]
+    shifts_zero = route_shifts(base_bal, zero_bal)
+    assert shifts_zero
+    assert not any("sipariş ihtiyacı kalmadı" in m for m in shifts_zero)
+    assert any("karşılanamıyor" in m for m in shifts_zero)
+
+    # 3) Başlangıç yüklemesinde: kriz özet şeridi görünür, otonom yürütülmeden yeşil "karara bağlandı" çıkmaz
+    at = AppTest.from_file(APP_PATH, default_timeout=25)
+    at.run()
+    assert not at.exception
+    assert any("DIS-PORT-01" in info.value and "987.000 $" in info.value for info in at.info)
+    assert not any("Tüm Seviye 0 otonom satırlar denetim izinde karara bağlandı." in s.value for s in at.success)
+
+    # 4) +35 dk SLA ihlali/eskalasyonu aynı rerun'da AuditLog'a yansımalı; Saati Sıfırla gelecek kayıtları temizlemeli
+    at.button(key="ds_clk_35").click().run()
+    assert not at.exception
+    log_after_35 = at.session_state["ybs_audit_log"]
+    assert any(e.action == SLA_BREACH for e in log_after_35.entries)
+    assert any(e.action == ESCALATE for e in log_after_35.entries)
+    at.button(key="ds_clk_reset").click().run()
+    assert not at.exception
+    log_after_reset = at.session_state["ybs_audit_log"]
+    assert not any(e.action in (SLA_BREACH, ESCALATE) for e in log_after_reset.entries)
+
+    # 5) TEST-1C -> Sıfırla sonrası rule_auto_limit açıkça 50000'e döner; Sentetik Veri'de rule_total_budget 2600000 olur
+    at.sidebar.button[2].click().run()  # TEST-1C
+    assert at.session_state["rule_auto_limit"] == 30000
+    at.sidebar.button[4].click().run()  # Sıfırla (başlangıç krizi)
+    assert at.session_state["rule_auto_limit"] == 50000
+    at.sidebar.radio(key="dataset_mode").set_value("Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)").run()
+    assert at.session_state["rule_total_budget"] == 2600000

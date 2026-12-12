@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from engine.audit import UI_HUMAN_ROLES, AuditLog
-from engine.governance import LEVEL_LABELS, Level, component_status, evaluate_plan_governance, usd
+from engine.governance import LEVEL_LABELS, LEVEL_OWNERS, Level, component_status, evaluate_plan_governance, usd
 from engine.insights import effective_lines
 from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.loader import SYNTHETIC_NOTICE, is_synthetic_dataset
@@ -168,7 +168,13 @@ def _render_live_jury_summary(
     base_rules: dict[str, Any] | None,
 ) -> None:
     """Canlı jüri Q&A sırasında anlık parametre değişikliğinin karar özetini üretir."""
-    with st.expander("Canlı Jüri Soru / Karar Özeti (Anlık Yanıt Paneli)", expanded=True):
+    has_changes = bool(
+        baseline_plan is not None
+        and base_state is not None
+        and base_rules is not None
+        and _detect_param_changes(state, rules, base_state, base_rules)
+    )
+    with st.expander("Canlı Jüri Soru / Karar Özeti (Anlık Yanıt Paneli)", expanded=has_changes):
         if baseline_plan is None or base_state is None or base_rules is None:
             st.write("Başlangıç senaryosu aktif. Kenar çubuğundan herhangi bir kısıtı değiştirerek canlı yanıt alın.")
             return
@@ -260,10 +266,11 @@ def render_ybs_dashboard(
     # 1. Canlı Jüri Q&A Yanıt Paneli
     _render_live_jury_summary(plan, gov, state, rules, baseline_plan, base_state, base_rules)
 
-    # 2. R-06 Stok Ömrü Grafiği (varsayılan: en kritik 10 bileşen)
-    st.plotly_chart(_stock_life_chart(state, r, top_n=10), width="stretch")
+    # 2. R-06 Stok Ömrü Grafiği (darboğaz tablosuyla dikey tekrarı azaltmak için açılır blokta)
+    with st.expander("R-06 Stok Ömrü Grafiği (En Kritik İlk 10 Bileşen)", expanded=False):
+        st.plotly_chart(_stock_life_chart(state, r, top_n=10), width="stretch")
 
-    # 3. 5 Ölçülebilir KPI Kartı
+    # 3. 5 Ölçülebilir KPI Kartı (formüller araç ipucu olarak gömülü)
     st.markdown("**Operasyonel ve Yönetsel KPI Kartı (14 Günlük Kısıtlanmamış Hedefe Göre)**")
     k_cols = st.columns(len(kpis))
     for col, k in zip(k_cols, kpis):
@@ -272,7 +279,13 @@ def render_ybs_dashboard(
         )
         status = "ℹ️" if k.ok is None else ("✅" if k.ok else "⚠️")
         with col:
-            st.metric(f"{status} {k.name}", val_txt, f"Hedef: {k.target}", delta_color="off")
+            st.metric(
+                f"{status} {k.name}",
+                val_txt,
+                f"Hedef: {k.target}",
+                delta_color="off",
+                help=f"Formül: {k.formula}",
+            )
             st.caption(f"Kaynak: {k.source}")
 
     # Acil Maliyet Sapması takas açıklaması (KPI ve tradeoff ile tutarlı: mal + sabit nakliye)
@@ -320,6 +333,7 @@ def render_ybs_dashboard(
         for reason in gov["plan_reasons"]:
             st.write("• " + reason)
 
+    latest_decisions = log.latest_decision_by_target()
     if gov["lines"]:
         qf1, qf2 = st.columns([2, 1.5])
         q_line = qf1.text_input("Onay kuyruğunda ara (Bileşen / Tedarikçi)", "", key="ybs_queue_q")
@@ -333,13 +347,14 @@ def render_ybs_dashboard(
         filtered_lines = [
             item
             for item in gov["lines"]
-            if int(item["level"]) in lvl_filter
+            if (int(item["level"]) in lvl_filter or int(item["cumulative_level"]) in lvl_filter)
             and (not q_line.strip() or q_line.strip().lower() in item["key"].lower())
         ]
         if filtered_lines:
             line_rows = [
                 {
                     "Sipariş": item["key"],
+                    "Durum": f"✅ {latest_decisions[item['key']].action}" if item["key"] in latest_decisions else "⏳ Bekliyor",
                     "Kritiklik": item["criticality"],
                     "Adet": item["qty"],
                     "Mal Bedeli": usd(item["goods_amount"]),
@@ -348,8 +363,8 @@ def render_ybs_dashboard(
                     "Rota Riski": f"{item['route_risk']:.2f}",
                     "Satır Yetkisi": f"{_ICON[item['level']]} {item['label']}",
                     "Kümülatif Yetki": f"{_ICON[item['cumulative_level']]} {item['cumulative_label']}",
-                    "Onay Mercii": item["owner"],
-                    "SLA (dk)": item["sla_min"],
+                    "Onay Mercii": LEVEL_OWNERS[item["cumulative_level"]],
+                    "SLA (dk)": r.sla_for(item["cumulative_level"]),
                     "Tetiklenen Kural": " | ".join(item["cumulative_reasons"]),
                 }
                 for item in filtered_lines
@@ -358,19 +373,21 @@ def render_ybs_dashboard(
         else:
             st.info("Seçili filtreye uygun sipariş satırı bulunamadı.")
         st.caption(
-            "Not: Satır yetki tutarı üstteki tablo ile birebir aynı olacak şekilde "
-            "`Mal Bedeli + Orantılı Sabit Nakliye Payı = Toplam Tutar` olarak hesaplanır."
+            "Not: Satır toplam tutarı `Mal Bedeli + Orantılı Sabit Nakliye Payı` olarak hesaplanır; "
+            "`Onay Mercii` ve `SLA (dk)` kümülatif yetki (`S-06..S-08`) ile uyumludur."
         )
 
     # 5. İnsan-Döngüde Onay, Gerekçeli Override ve 30 dk Otonom Geri Alma
     st.markdown("**İnsan-Döngüde Onay, Gerekçeli Override ve Denetim İzi**")
+    flash_msg = st.session_state.pop("ybs_flash_success", None)
+    if flash_msg:
+        st.success(flash_msg)
     st.caption(
         f"Güvenlik kuralı: Yalnızca **Seviye 0** satırlar ve bu satırların toplamı otonom limiti "
         f"({usd(gov['auto_lines_total'])} / {usd(r.auto_limit)}) aşmıyorsa otonom yürütülebilir; "
         f"aksi hâlde insan onayı zorunludur."
     )
 
-    latest_decisions = log.latest_decision_by_target()
     auto_lines = gov["queue"][Level.AUTO]
     pending_auto = [item for item in auto_lines if item["key"] not in latest_decisions]
     if auto_lines and not gov["auto_total_allowed"]:
@@ -378,29 +395,30 @@ def render_ybs_dashboard(
             f"Plandaki Seviye 0 otonom satırların toplamı ({usd(gov['auto_lines_total'])}) "
             f"otonom limiti ({usd(r.auto_limit)}) aştığı için otonom yürütme kilitlidir (`S-08`); insan onayı gerekir."
         )
-    elif pending_auto and st.button(
-        f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(pending_auto)} satır · {usd(gov['auto_lines_total'])})",
-        key="ybs_batch_auto",
-    ):
-        executed = 0
-        errors: list[str] = []
-        for item in pending_auto:
-            try:
-                log.auto_execute(
-                    item["key"],
-                    f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
-                    level=item["level"],
-                    auto_total=gov["auto_lines_total"],
-                    auto_limit=r.auto_limit,
-                )
-                executed += 1
-            except ValueError as err:
-                errors.append(str(err))
-        if errors:
-            st.error(" · ".join(errors))
-        if executed:
-            st.success(f"{executed} otonom sipariş denetim izine işlendi.")
-            st.rerun()
+    elif pending_auto:
+        if st.button(
+            f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(pending_auto)} satır · {usd(gov['auto_lines_total'])})",
+            key="ybs_batch_auto",
+        ):
+            executed = 0
+            errors: list[str] = []
+            for item in pending_auto:
+                try:
+                    log.auto_execute(
+                        item["key"],
+                        f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
+                        level=item["level"],
+                        auto_total=gov["auto_lines_total"],
+                        auto_limit=r.auto_limit,
+                    )
+                    executed += 1
+                except ValueError as err:
+                    errors.append(str(err))
+            if errors:
+                st.error(" · ".join(errors))
+            if executed:
+                st.session_state["ybs_flash_success"] = f"{executed} otonom sipariş denetim izine işlendi."
+                st.rerun()
     elif auto_lines:
         st.success("Tüm Seviye 0 otonom satırlar denetim izinde karara bağlandı.")
 
@@ -419,7 +437,7 @@ def render_ybs_dashboard(
         line_keys = [PLAN_GATE_TARGET, *line_keys]
     elif not line_keys:
         line_keys = ["PLAN"]
-    with st.form("ybs_action_form", clear_on_submit=True):
+    with st.form("ybs_action_form", clear_on_submit=False):
         f1, f2, f3 = st.columns(3)
         action = f1.selectbox(
             "Aksiyon",
@@ -430,7 +448,11 @@ def render_ybs_dashboard(
                 "Otonom Siparişi Geri Al (30 dk)",
             ],
         )
-        target = f2.selectbox("Hedef Sipariş / Plan Kapısı", line_keys)
+        target = f2.selectbox(
+            "Hedef Sipariş / Plan Kapısı",
+            line_keys,
+            format_func=lambda k: f"{k} (✅ {latest_decisions[k].action})" if k in latest_decisions else k,
+        )
         actor = f3.selectbox("Karar Veren Rol", list(UI_HUMAN_ROLES))
         detail = st.text_input("İşlem Detayı", value=f"{plan.get('name', 'Plan')} üzerinden işlem")
         reason = st.text_input(
@@ -442,8 +464,15 @@ def render_ybs_dashboard(
     if submitted:
         if target in (PLAN_GATE_TARGET, "PLAN"):
             line_lvl = gov["plan_level"]
+            human_lvl = gov["plan_level"]
         else:
-            line_lvl = next((x["level"] for x in gov["lines"] if x["key"] == target), gov["plan_level"])
+            line_obj = next((x for x in gov["lines"] if x["key"] == target), None)
+            line_lvl = line_obj["level"] if line_obj else gov["plan_level"]
+            human_lvl = (
+                max(line_obj["level"], Level.CRISIS if line_obj["cumulative_level"] == Level.CRISIS else Level.AUTO)
+                if line_obj
+                else gov["plan_level"]
+            )
         try:
             if action.startswith("Otonom Yürüt"):
                 log.auto_execute(
@@ -454,12 +483,12 @@ def render_ybs_dashboard(
                     auto_limit=r.auto_limit,
                 )
             elif action.startswith("Yönetici"):
-                log.approve(target, actor, line_lvl, detail)
+                log.approve(target, actor, human_lvl, detail)
             elif action.startswith("Manuel Override"):
-                log.override(target, actor, line_lvl, detail, reason)
+                log.override(target, actor, human_lvl, detail, reason)
             else:
                 log.revert_auto(target, actor, reason)
-            st.success(f"Kayıt eklendi: {action} ({target})")
+            st.session_state["ybs_flash_success"] = f"Kayıt eklendi: {action} ({target})"
             st.rerun()
         except ValueError as err:
             st.error(str(err))

@@ -20,7 +20,7 @@ flowchart LR
 - **Mevcut Ortalama Karar Süresi (Varsayım):** `36 – 48 saat` *(senaryo başlangıç kıyas varsayımı)*.
 - **Tespit Edilen 3 Temel Darboğaz:**
   1. **Geç Darboğaz Tespiti:** `CMP-105` (3,0 gün) ve `CMP-101` (4,0 gün) gibi kritik bileşenlerin stok tükenme tarihi dinamik olarak izlenmediği için müdahale geç başlar; günlük `45.000–60.000 $` tükenme cezası doğar.
-  2. **Tek Tip Üst Onay Yükü:** Düşük tutarlı ve düşük riskli acil siparişlerde (ör. `CMP-103/SUP-04`, `41.300 $`, risk `0,08`) bile çok katmanlı manuel onay beklenir; kritik zaman kaybedilir.
+  2. **Tek Tip Üst Onay Yükü:** Düşük tutarlı ve düşük riskli acil siparişlerde (ör. `CMP-103/SUP-04`, `41.300 $` mal bedeli / tekil nakliye dahil `43.700 $`, risk `0,08`) bile çok katmanlı manuel onay beklenir; kritik zaman kaybedilir.
   3. **Çok Kriterli Kıyas Eksikliği:** Alternatif tedarikçilerin birim maliyet, teslim süresi, kapasite limiti (`split-order` ihtiyacı) ve rota riski anlık kıyaslanamadığı için ya pahalı tek kaynak seçilir ya da kapasite açığı geç fark edilir.
 
 ### 1.2 Hedef Durum (To-Be) — Otonom Tetiklenen & İnsan-Döngüde (HITL) Akış
@@ -109,11 +109,11 @@ Yetki iki katmanda (artı kümülatif koruma katmanında) değerlendirilir:
 
 ### 4.2 Kritik Sipariş ve Stres Testi Doğrulamaları
 
-1. **Bütçe Darboğazı (`350.000 $`):** 5 bileşenin tamamını 14 güne çıkarmak aktif tedarikçilerle `~430.000–450.000 $` tutar. Bütçe kısıtı nedeniyle önce düşük kritiklikli (`MEDIUM`, `HIGH`), gerekirse `CRITICAL` bileşenlerin kapsama günü düşürülür (`P-04`).
+1. **Bütçe Darboğazı (`350.000 $`):** 5 bileşenin tamamını 14 güne çıkarmak aktif tedarikçilerle `492.710 $` (`En Ekonomik`), `532.060 $` (`Dengeli`) ve `538.810 $` (`En Hızlı`) tutar. Bütçe kısıtı nedeniyle önce düşük kritiklikli (`MEDIUM`, `HIGH`), gerekirse `CRITICAL` bileşenlerin kapsama günü düşürülür (`P-04`).
 2. **Bölünmüş Sipariş (Split-Order) Örneği:**
    - `CMP-101` (90 adet, 4 gün ömür): `SUP-02` (2 gün, kapasite 45, `2.150 $`) + `SUP-03` (4 gün, kapasite 70, `1.580 $`) bölünmesi gerekir.
    - `CMP-105` (77 adet, 3 gün ömür): 3 günden önce yetişen tek tedarikçi `SUP-02` (2 gün, kapasite 40); kalan miktar `SUP-04` (3 gün, kapasite 25) / `SUP-06` (5 gün, kapasite 70, risk `0,31` → `S-04` ile her zaman Yönetici Onayı) ile tamamlanır.
 3. **Stres Testleri Beklenen Çıktılar:**
    - **TEST-1A (`CMP-101` tüketim `9 → 13`, `CMP-105` `7 → 10`):** Stok ömürleri `CMP-101 = 2,8 gün` (`36/13`), `CMP-105 = 2,1 gün` (`21/10`) olur; 2 günde yetişen tek kaynak `SUP-02` (hava kargo) öne çıkar.
    - **TEST-1B (`SUP-02/CMP-101` kapasite `45 → 20`, `SUP-03` süre `4 → 7` gün):** `CMP-101` için `SUP-02` tek başına yetmez; sistem otomatik bölünmüş siparişe geçer.
-   - **TEST-1C (`auto_limit`: `50.000 → 30.000 $` veya jüri sorusu `40.000 $`):** Canlı `Dengeli (önerilen)` planında 2 otonom satırın (`CMP-101/SUP-03` = `19.320 $` ve `CMP-102/SUP-04` = `17.813 $`) toplamı `37.133 $ > 30.000 $` olduğu için `S-08` kuralıyla toplu otonom yürütme anında kilitlenir ve iki satır **Seviye 1 — Yönetici Onayı** statüsüne yükselir (`Otonom Sipariş Payı %33,3 → %0,0`). Birim satır doğrulamasında (`S-03`) ise `CMP-103/SUP-04` (`140 × 295 = 41.300 $`, risk `0,08`) satırı `50.000 $`'da **Seviye 0 — Otonom (`S-00`)**, `40.000 $` ve `30.000 $`'da **Seviye 1 — Yönetici Onayı (`S-03`)** olur.
+   - **TEST-1C (`auto_limit`: `50.000 → 30.000 $` veya jüri sorusu `40.000 $`):** Canlı `Dengeli (önerilen)` planında 2 otonom satırın (`CMP-101/SUP-03` = `19.320 $` ve `CMP-102/SUP-04` = `17.813 $`) toplamı `37.133 $ > 30.000 $` olduğu için `S-08` kuralıyla toplu otonom yürütme anında kilitlenir ve iki satır **Seviye 1 — Yönetici Onayı** statüsüne yükselir (`Otonom Sipariş Payı %33,3 → %0,0`). Birim satır doğrulamasında (`S-03`, sabit nakliye hariç mal bedeli örneği) ise `CMP-103/SUP-04` (`140 × 295 = 41.300 $`, tekil sabit nakliye dahil `43.700 $`, risk `0,08`) satırı `50.000 $`'da **Seviye 0 — Otonom (`S-00`)**, `40.000 $` ve `30.000 $`'da **Seviye 1 — Yönetici Onayı (`S-03`)** olur.
