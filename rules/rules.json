@@ -1,0 +1,8 @@
+{
+  "auto_limit": 50000,
+  "manager_limit": 250000,
+  "max_risk_auto": 0.25,
+  "max_risk_manager": 0.55,
+  "max_overrun_pct": 15,
+  "total_budget": 350000
+}
