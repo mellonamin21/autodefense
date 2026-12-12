@@ -11,7 +11,7 @@ from .governance import LEVEL_LABELS, LEVEL_OWNERS, Level, usd
 from .inventory import analyze_components
 
 _EPS = 1e-9
-_DEFAULT_CRIT_WEIGHTS = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1, "LOW": 1}
+_DEFAULT_CRIT_WEIGHTS = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1, "LOW": 0.5}
 
 
 # 1. Darboğaz: stok ömrü + tükenme tarihi + Stok Tükenme Riski
@@ -44,7 +44,7 @@ def enrich_components(
     base_state: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """`analyze_components` çıktısına tükenme tarihi, güvenlik stoğu ve risk skoru ekler."""
-    rows = analyze_components(state)
+    rows = analyze_components(state, rules=rules)
     comp = {c["id"]: c for c in state["components"]}
     base_dos: dict[str, float] = {}
     if base_state is not None:
@@ -316,7 +316,7 @@ def route_shifts(base_plan: dict[str, Any], plan: dict[str, Any]) -> list[str]:
                 parts.append(f"baskın mod {pb['dominant']} → {pc['dominant']}")
             if abs(pb["air_share"] - pc["air_share"]) >= 1:
                 parts.append(f"hava payı %{pb['air_share']:.0f} → %{pc['air_share']:.0f}")
-            if abs(pb["avg_arrival"] - pc["avg_arrival"]) >= 0.05:
+            if round(pb["avg_arrival"], 1) != round(pc["avg_arrival"], 1):
                 parts.append(f"ort. varış {pb['avg_arrival']:.1f} → {pc['avg_arrival']:.1f} gün")
             if pb["suppliers"] != pc["suppliers"]:
                 parts.append(f"tedarikçiler {'+'.join(pb['suppliers'])} → {'+'.join(pc['suppliers'])}")

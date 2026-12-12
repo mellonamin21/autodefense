@@ -127,8 +127,13 @@ def compute_kpis(
         else None
     )
 
-    auto_targets = {item["key"] for item in lines if item.get("cumulative_level", item["level"]) == Level.AUTO}
-    human_targets = {item["key"] for item in lines if item.get("cumulative_level", item["level"]) > Level.AUTO}
+    auto_allowed = bool(gov.get("auto_total_allowed", True))
+    auto_targets = {
+        item["key"] for item in lines if item["level"] == Level.AUTO and auto_allowed
+    }
+    human_targets = {
+        item["key"] for item in lines if item["level"] > Level.AUTO or not auto_allowed
+    }
     require_gate = gov["plan_level"] > Level.AUTO
     minutes = log.plan_decision_minutes(
         auto_targets=auto_targets,
@@ -137,7 +142,7 @@ def compute_kpis(
     )
     acceptance = log.recommendation_acceptance_pct()
     auto_share = (
-        sum(1 for item in lines if item["level"] == Level.AUTO) / len(lines) * 100.0
+        len(auto_targets) / len(lines) * 100.0
         if lines
         else None
     )

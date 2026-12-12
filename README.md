@@ -30,9 +30,10 @@ Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
 
 ## 2. Mimari ve Veri Sözleşmesi
 
-- **Tek Süreçli Mimari:** Arayüz (`app.py`, `ui/ybs_views.py`) ile saf Python karar/yönetişim motoru (`engine/`) kesin olarak ayrılmıştır; `engine/` altında hiçbir UI kütüphanesi import edilmez.
+- **Tek Süreçli Mimari:** Arayüz (`app.py`, `ui/hsd_views.py`, `ui/ybs_views.py`, `ui/process_views.py`, `ui/decision_views.py`) ile saf Python karar/yönetişim motoru (`engine/`) kesin olarak ayrılmıştır; `engine/` altında hiçbir UI kütüphanesi import edilmez.
 - **Veri Kaynağı:** [data/senaryo-1-tedarik-verisi.json](data/senaryo-1-tedarik-verisi.json) (5 kritik/orta bileşen, 6 tedarikçi, `DIS-PORT-01` liman kesintisi, `TEST-1A/1B/1C` presetleri).
 - **Tek Kural Kaynağı:** [rules/rules.json](rules/rules.json) — bütçe, risk, stok ömrü, aşım yüzdesi, SLA ve KPI hedeflerinin tamamı buradan okunur; kodda sabit eşik tutulmaz.
+- **Canlı Görselleştirme ve Karar Destek Modülleri:** Darboğaz uyarıları ve stok tükenme riski (`engine/insights.py`, `ui/hsd_views.py`), bileşen bazlı alternatif kıyası ve canlı stok projeksiyonu, As-Is → To-Be süreç dönüşüm şeması ve canlı yetki matrisi (`ui/process_views.py`), kapalı döngü override/fark motoru (`engine/override.py`), kısmi onay/yeniden planlama (`engine/replan.py`), bütçe-tükenme eğrisi ve karşı-olgusal kök neden ayrıştırması (`engine/tradeoff.py`), deterministik SLA/eskalasyon (`engine/workflow.py`) ve karar son saati analizi (`engine/deadline.py`).
 
 ### Skorlama ve Tahsis Mantığı (HSD)
 1. **Stok Ömrü (`R-06`):** `stok / günlük tüketim` (`<= 5 gün` KRİTİK, `< 8 gün` UYARI, `>= 8 gün` NORMAL).
@@ -40,12 +41,12 @@ Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
 3. **Çok Kriterli Skor (düşük iyi):** `w_maliyet × norm(maliyet) + w_süre × norm(süre) + w_risk × norm(risk)` — 3 profil: `En Hızlı`, `En Ekonomik`, `Dengeli (önerilen)`.
 4. **Bölünmüş Sipariş & Bütçe Tavanı:** Kapasite dolunca sıradaki tedarikçiye bölünür; toplam harcama `350.000 $` bütçe tavanını aşarsa önce düşük kritiklik ve düşük günlük cezalı bileşenin kapsama günü kısılır. Sabit nakliye tedarikçi başına bir kez sayılır.
 
-### İki Katmanlı Yetki, KPI ve Denetim İzi (YBS)
-- **Seviye 0 (Otonom):** Satır tutarı `<= 50.000 $` ve `route_disruption_risk <= 0.25`, kritik tükenme yok (`S-00`). 30 dakika içinde gerekçeli geri alınabilir (`revert_auto`).
-- **Seviye 1 (Yönetici Onayı — SLA `<= 30 dk`):** `50.001–250.000 $` (`S-03`), risk `0.26–0.55` (`S-04`), kritik bileşende tükenme (`S-05`), bütçe aşımı `%0–%15` (`P-03`) veya kritik kapsama kısılması (`P-04`).
-- **Seviye 2 (Kriz Masası — SLA `<= 10 dk`):** `> 250.000 $` (`S-01`), risk `> 0.55` (`S-02`), bütçe aşımı `> %15` (`P-01`) veya kritik bileşende önlenemeyen tükenme/eksik (`P-02`).
-- **İnsan-Döngüde (HITL):** `override_requires_reason: true` kuralıyla gerekçesiz manuel değişiklik reddedilir; tüm aksiyonlar CSV olarak indirilebilen `AuditLog` içine yazılır.
-- **5 Canlı KPI:** Kritik Stok Tükenme Oranı (`<= %0`), Kriz Karar Süresi (`<= 15 dk`), Acil Maliyet Sapması (`<= %18`), Otonom Karar İsabeti (`>= %85`), Otonom Sipariş Payı.
+### İki Katmanlı Yetki, Kümülatif Korumalar, KPI ve Denetim İzi (YBS)
+- **Seviye 0 (Otonom):** Satır tutarı `<= 50.000 $` ve `route_disruption_risk <= 0.25`, kritik tükenme yok (`S-00`) ve plan genelindeki otonom satır toplamı `<= 50.000 $` (`S-08`). 30 dakika içinde gerekçeli geri alınabilir (`revert_auto`).
+- **Seviye 1 (Yönetici Onayı — SLA `<= 30 dk`):** `50.001–250.000 $` (`S-03`), risk `0.26–0.55` (`S-04`), kritik bileşende tükenme (`S-05`), kümülatif tedarikçi/bileşen/otonom aşımı (`S-06/S-07/S-08`), bütçe aşımı `%0–%15` (`P-03`) veya kritik kapsama kısılması (`P-04`).
+- **Seviye 2 (Kriz Masası — SLA `<= 10 dk`):** `> 250.000 $` (`S-01` veya plan toplamı `P-05`), risk `> 0.55` (`S-02`), bütçe aşımı `> %15` (`P-01`) veya kritik bileşende önlenemeyen tükenme/eksik (`P-02`).
+- **İnsan-Döngüde (HITL):** `override_requires_reason: true` kuralıyla gerekçesiz manuel değişiklik reddedilir; kapalı döngü override/kısmi yeniden planlama ve `PLAN_KAPISI` dahil tüm aksiyonlar CSV olarak indirilebilen `AuditLog` içine yazılır.
+- **5 Canlı KPI:** Kritik Stok Tükenme Oranı (`<= %0`), Kriz Karar Süresi (`<= 15 dk`), Acil Maliyet Sapması (`<= %18`), Otonom Öneri Kabul Oranı (`>= %85`), Otonom Sipariş Payı.
 
 ---
 

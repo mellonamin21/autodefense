@@ -4,20 +4,22 @@ LEVELS = {
     2: ("Seviye 2 — Kriz Masası", "Kriz Masası / Üst Komuta"),
 }
 
+_EPS = 1e-9
+
 
 def decide_order(o, rules):
     tag = o["supplier"] + (f' / {o["component"]}' if o.get("component") else "")
     r2 = []
-    if o["spend"] > rules["manager_limit"]:
+    if o["spend"] > rules["manager_limit"] + _EPS:
         r2.append(f'{tag}: tutar {o["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $')
-    if o["risk"] > rules["max_risk_manager"]:
+    if o["risk"] > rules["max_risk_manager"] + _EPS:
         r2.append(f'{tag}: risk {o["risk"]:.2f} > {rules["max_risk_manager"]}')
     if r2:
         return 2, r2
     r1 = []
-    if o["spend"] > rules["auto_limit"]:
+    if o["spend"] > rules["auto_limit"] + _EPS:
         r1.append(f'{tag}: tutar {o["spend"]:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $')
-    if o["risk"] > rules["max_risk_auto"]:
+    if o["risk"] > rules["max_risk_auto"] + _EPS:
         r1.append(f'{tag}: risk {o["risk"]:.2f} > otonom risk eşiği {rules["max_risk_auto"]}')
     if r1:
         return 1, r1
@@ -33,7 +35,7 @@ def decide(plan, rules):
         results.append({**o, "level": lvl, "reasons": rs})
 
     plan2 = []
-    if plan.get("orders") and plan["spend"] > rules["manager_limit"]:
+    if plan.get("orders") and plan["spend"] > rules["manager_limit"] + _EPS:
         plan2.append(
             f'Plan toplamı {plan["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $'
         )
@@ -43,17 +45,25 @@ def decide(plan, rules):
     over = plan.get("overrun_pct")
     if over is None:
         tb = rules["total_budget"]
-        over = 0.0 if plan["spend"] <= tb else (float("inf") if tb <= 0 else (plan["spend"] - tb) / tb * 100.0)
+        over = 0.0 if plan["spend"] <= tb + _EPS else (float("inf") if tb <= _EPS else (plan["spend"] - tb) / tb * 100.0)
 
     plan1 = []
-    if over > rules["max_overrun_pct"] + 1e-9:
+    if over > rules["max_overrun_pct"] + _EPS:
         plan2.append(
             f'Acil bütçe aşımı %{over:.1f} > %{rules["max_overrun_pct"]} '
             f'(tavan {rules["total_budget"]:,.0f} $)'
         )
-    elif over > 1e-9 or plan.get("budget_exceeded"):
+    elif over > _EPS or plan.get("budget_exceeded"):
         plan1.append(
             f'Acil bütçe aşımı %{over:.1f} (0 - %{rules["max_overrun_pct"]} bandı)'
+        )
+
+    auto_lines_total = sum(r["spend"] for r in results if r["level"] == 0)
+    auto_total_allowed = auto_lines_total <= rules["auto_limit"] + _EPS
+    if not auto_total_allowed and sum(1 for r in results if r["level"] == 0) >= 2:
+        plan1.append(
+            f'S-08: Otonom satır toplamı {auto_lines_total:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $ '
+            f'(toplu otonom yürütme kilitli, yönetici onayı gerekir)'
         )
 
     level = max([r["level"] for r in results] + [2 if plan2 else 0, 1 if plan1 else 0])
@@ -66,5 +76,13 @@ def decide(plan, rules):
     if level == 0:
         reasons = ["Tüm siparişler otonom sınırlar içinde"]
     counts = {i: sum(1 for r in results if r["level"] == i) for i in (0, 1, 2)}
-    return {"level": level, "label": LEVELS[level][0], "owner": LEVELS[level][1],
-            "reasons": reasons, "orders": results, "counts": counts}
+    return {
+        "level": level,
+        "label": LEVELS[level][0],
+        "owner": LEVELS[level][1],
+        "reasons": reasons,
+        "orders": results,
+        "counts": counts,
+        "auto_lines_total": auto_lines_total,
+        "auto_total_allowed": auto_total_allowed,
+    }

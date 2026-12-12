@@ -23,6 +23,7 @@ from .governance import (
     usd,
 )
 from .kpi import Kpi, compute_kpis
+from .plans import _resolve_profiles
 from .ybs_rules import resolve_ybs_rules
 
 _EPS = 1e-9
@@ -123,6 +124,8 @@ def rebuild_plan_from_lines(
     include_transit: bool = False,
     plan_name: str = "Dengeli (önerilen)",
     weights: tuple[float, float, float] = (0.40, 0.30, 0.30),
+    unconstrained_spend: float | None = None,
+    unconstrained_penalty: float | None = None,
 ) -> dict[str, Any]:
     """Verilen satır listesi için HSD plan sözlüğünü (stok simülasyonu, tekil nakliye, ceza, yetki) üretir."""
     sup = {s["id"]: s for s in state["suppliers"]}
@@ -240,8 +243,10 @@ def rebuild_plan_from_lines(
         "total_coverage_days": sum(cov.values()),
         "total_target_days": sum(c["target_coverage_days"] for c in state["components"]),
         "budget_exceeded": spend > total_budget + _EPS,
-        "unconstrained_spend": spend,
-        "unconstrained_penalty": sum(x["penalty"] for x in comps),
+        "unconstrained_spend": float(spend if unconstrained_spend is None else unconstrained_spend),
+        "unconstrained_penalty": float(
+            sum(x["penalty"] for x in comps) if unconstrained_penalty is None else unconstrained_penalty
+        ),
         "coverage": cov,
         "reductions": [
             f'{c["id"]}: {c["target_coverage_days"]} → {cov[c["id"]]} gün'
@@ -479,8 +484,13 @@ def preview_override(
                 l["supplier"] for l in new_lines if l["component"] == request.component_id
             } | {request.old_supplier_id}
             avail_sups = [s for s in state["suppliers"] if s["id"] not in used_sups]
-            weights = tuple(snapshot.get("weights", (0.40, 0.30, 0.30)))
-            extra_allocs, _ = allocate_component(comp_obj, shortfall, avail_sups, weights, use_penalty=True)
+            profiles = _resolve_profiles(rules)
+            plan_name = snapshot.get("name", "Dengeli (önerilen)")
+            prof_w, use_pen = profiles.get(
+                plan_name, (tuple(snapshot.get("weights", (0.40, 0.30, 0.30))), plan_name != "En Ekonomik")
+            )
+            weights = tuple(snapshot.get("weights", prof_w))
+            extra_allocs, _ = allocate_component(comp_obj, shortfall, avail_sups, weights, use_penalty=use_pen)
             for a in extra_allocs:
                 new_lines.append({"component": request.component_id, **a})
 
@@ -492,6 +502,8 @@ def preview_override(
         include_transit=request.include_transit,
         plan_name=snapshot.get("name", "Dengeli (önerilen)"),
         weights=tuple(snapshot.get("weights", (0.40, 0.30, 0.30))),
+        unconstrained_spend=snapshot.get("unconstrained_spend"),
+        unconstrained_penalty=snapshot.get("unconstrained_penalty"),
     )
 
     before_gov = evaluate_plan_governance(snapshot, state, r)
@@ -560,10 +572,11 @@ def commit_override(
             f"Kritik stoksuz gün: {d.critical_stockout_days_before:.1f} -> {d.critical_stockout_days_after:.1f} | "
             f"Yetki: {LEVEL_LABELS[d.effective_level_before]} -> {LEVEL_LABELS[d.effective_level_after]}"
         )
+        required_level = max(d.effective_level_before, d.effective_level_after)
         entry = audit_log.override(
             target=f"{req.component_id}/{req.new_supplier_id}",
             actor=req.actor,
-            level=d.effective_level_after,
+            level=required_level,
             detail=detail,
             reason=req.reason,
         )

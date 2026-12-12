@@ -38,25 +38,47 @@ def validate_state(state: dict) -> dict:
     if not isinstance(state["governance_rules"], dict):
         raise TypeError("governance_rules alanı bir sözlük olmalıdır.")
 
+    seen_comp_ids: set[str] = set()
     for c in state["components"]:
         if not isinstance(c, dict):
             raise TypeError("Her bileşen kaydı sözlük olmalıdır.")
         cid = c.get("id")
         if not isinstance(cid, str) or not cid.strip():
             raise ValueError("Bileşen 'id' alanı boş olmayan metin olmalıdır.")
+        if cid in seen_comp_ids:
+            raise ValueError(f"Yinelenen bileşen ID'si: '{cid}'.")
+        seen_comp_ids.add(cid)
         if not isinstance(c.get("name"), str) or not c["name"].strip():
             raise ValueError(f"{cid}: 'name' alanı boş olmayan metin olmalıdır.")
+        crit = c.get("criticality_level")
+        if not isinstance(crit, str) or crit.strip().upper() not in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}:
+            raise ValueError(
+                f"{cid}.criticality_level CRITICAL/HIGH/MEDIUM/LOW değerlerinden biri olmalıdır (bulunan: {crit!r})."
+            )
         _require_number(c.get("current_stock"), f"{cid}.current_stock", allow_zero=True)
         _require_number(c.get("daily_consumption"), f"{cid}.daily_consumption", allow_zero=False)
+        if "safety_stock" in c and c["safety_stock"] is not None:
+            _require_number(c.get("safety_stock"), f"{cid}.safety_stock", allow_zero=True)
         _require_number(c.get("target_coverage_days"), f"{cid}.target_coverage_days", allow_zero=False)
         _require_number(c.get("daily_stockout_penalty_usd"), f"{cid}.daily_stockout_penalty_usd", allow_zero=True)
+        transit = c.get("in_transit_delayed")
+        if transit is not None:
+            if not isinstance(transit, dict):
+                raise TypeError(f"{cid}.in_transit_delayed bir sözlük veya null olmalıdır.")
+            _require_number(transit.get("quantity"), f"{cid}.in_transit_delayed.quantity", allow_zero=False)
+            _require_number(transit.get("original_eta_days"), f"{cid}.in_transit_delayed.original_eta_days", allow_zero=True)
+            _require_number(transit.get("revised_eta_days"), f"{cid}.in_transit_delayed.revised_eta_days", allow_zero=True)
 
+    seen_sup_ids: set[str] = set()
     for s in state["suppliers"]:
         if not isinstance(s, dict):
             raise TypeError("Her tedarikçi kaydı sözlük olmalıdır.")
         sid = s.get("id")
         if not isinstance(sid, str) or not sid.strip():
             raise ValueError("Tedarikçi 'id' alanı boş olmayan metin olmalıdır.")
+        if sid in seen_sup_ids:
+            raise ValueError(f"Yinelenen tedarikçi ID'si: '{sid}'.")
+        seen_sup_ids.add(sid)
         if not isinstance(s.get("name"), str) or not s["name"].strip():
             raise ValueError(f"{sid}: 'name' alanı boş olmayan metin olmalıdır.")
         _require_number(s.get("lead_time_days"), f"{sid}.lead_time_days", allow_zero=False)

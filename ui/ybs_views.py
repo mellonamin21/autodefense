@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
@@ -10,12 +11,19 @@ import streamlit as st
 
 from engine.audit import UI_HUMAN_ROLES, AuditLog
 from engine.governance import LEVEL_LABELS, Level, component_status, evaluate_plan_governance, usd
+from engine.insights import effective_lines
 from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.loader import SYNTHETIC_NOTICE, is_synthetic_dataset
 from engine.ybs_rules import YbsRules, resolve_ybs_rules
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
 _STATUS_COLOR = {"KRİTİK": "#d62728", "UYARI": "#ff7f0e", "NORMAL": "#2ca02c"}
+PLAN_GATE_TARGET = "PLAN_KAPISI"
+
+
+def _sim_now() -> datetime:
+    offset = int(st.session_state.get("ds_clock_offset_min", 0))
+    return datetime.now(timezone.utc) + timedelta(minutes=offset)
 
 
 def _get_audit_log(state: dict[str, Any], r: YbsRules) -> AuditLog:
@@ -23,6 +31,7 @@ def _get_audit_log(state: dict[str, Any], r: YbsRules) -> AuditLog:
         log = AuditLog(
             requires_reason=r.override_requires_reason,
             revert_window_min=r.revert_window_min,
+            clock=_sim_now,
         )
         event_id = state.get("disruption_event", {}).get("event_id", "DIS-PORT-01")
         log.detect(f"Kesinti tespiti: {event_id}")
@@ -185,13 +194,15 @@ def _render_live_jury_summary(
             if bq != cq:
                 route_shifts.append(f"`{key}`: {bq} → {cq} adet")
 
-        base_lvl = {x["key"]: x["level"] for x in base_gov["lines"]}
-        cur_lvl = {x["key"]: x["level"] for x in gov["lines"]}
+        base_auto_lim = float(base_rules.get("auto_limit", 50000))
+        cur_auto_lim = float(rules.get("auto_limit", base_auto_lim))
+        base_eff = {x["key"]: x["effective_level"] for x in effective_lines(base_gov, base_auto_lim)}
+        cur_eff = {x["key"]: x["effective_level"] for x in effective_lines(gov, cur_auto_lim)}
         auth_shifts: list[str] = []
-        for key in sorted(set(base_lvl) & set(cur_lvl)):
-            if base_lvl[key] != cur_lvl[key]:
+        for key in sorted(set(base_eff) & set(cur_eff)):
+            if base_eff[key] != cur_eff[key]:
                 auth_shifts.append(
-                    f"`{key}`: {LEVEL_LABELS[base_lvl[key]]} → **{LEVEL_LABELS[cur_lvl[key]]}**"
+                    f"`{key}`: {LEVEL_LABELS[base_eff[key]]} → **{LEVEL_LABELS[cur_eff[key]]}**"
                 )
 
         shift_txt = (
@@ -264,14 +275,18 @@ def render_ybs_dashboard(
             st.metric(f"{status} {k.name}", val_txt, f"Hedef: {k.target}", delta_color="off")
             st.caption(f"Kaynak: {k.source}")
 
-    # Acil Maliyet Sapması takas açıklaması (etkilenen tedarikçiler dinamik okunur)
+    # Acil Maliyet Sapması takas açıklaması (KPI ve tradeoff ile tutarlı: mal + sabit nakliye)
     base_costs = baseline_unit_costs(state)
     goods_total = sum(item.get("goods_amount", item["amount"]) for item in gov["lines"])
+    shipping_total = sum(item.get("shipping_share", 0.0) for item in gov["lines"])
+    if shipping_total <= 1e-9 and "shipping" in plan:
+        shipping_total = float(plan["shipping"])
+    plan_total_cost = goods_total + shipping_total
     base_total = sum(
         item["qty"] * base_costs.get(item["component"], item["unit_cost"])
         for item in gov["lines"]
     )
-    premium = max(0.0, goods_total - base_total)
+    premium = max(0.0, plan_total_cost - base_total)
     raw_penalty = no_action_penalty_usd(state, include_transit=include_transit)
     plan_penalty = float(plan.get("penalty_total", 0.0))
     prevented = max(0.0, raw_penalty - plan_penalty)
@@ -280,13 +295,14 @@ def render_ybs_dashboard(
     st.info(
         f"**Acil Maliyet Sapması Açıklaması:** Baz maliyet, kesintiye uğrayan birincil "
         f"tedarikçilerin ({affected_txt}) normal birim fiyatıdır ({usd(base_total)}). "
-        f"Alternatif rotalara geçiş +{usd(premium)} acil tedarik primi oluşturur; "
+        f"Alternatif rotalara geçiş (mal {usd(goods_total)} + sabit nakliye {usd(shipping_total)} = {usd(plan_total_cost)}) "
+        f"+{usd(premium)} ek acil tedarik maliyeti oluşturur; "
         f"bunun karşılığında müdahalesiz senaryodaki **{usd(raw_penalty)}** 14 günlük stok tükenme cezası "
         f"**{usd(plan_penalty)}** seviyesine indirilir (**{usd(prevented)}** ceza önlendi)."
     )
 
-    # 4. İki Katmanlı Yetki Özeti (Plan Kapısı P-00..P-05 + Satır Kuyruğu S-00..S-05)
-    st.markdown("**İki Katmanlı Yetki Özeti (`P-00..P-05` ve `S-00..S-05`)**")
+    # 4. İki Katmanlı Yetki Özeti (Plan Kapısı P-00..P-05 + Satır Kuyruğu S-00..S-08)
+    st.markdown("**İki Katmanlı Yetki Özeti (`P-00..P-05`, Satır `S-00..S-05` ve Kümülatif `S-06..S-08`)**")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric(
         "Plan Kapısı",
@@ -294,8 +310,10 @@ def render_ybs_dashboard(
         f"SLA <= {gov['plan_sla_min']} dk",
         delta_color="off",
     )
-    c2.metric("🟢 Otonom Satır", len(gov["queue"][Level.AUTO]))
-    c3.metric("🟡 Yönetici Satır", len(gov["queue"][Level.MANAGER]))
+    eff_auto_cnt = len(gov["queue"][Level.AUTO]) if gov["auto_total_allowed"] else 0
+    eff_mgr_cnt = len(gov["queue"][Level.MANAGER]) + (0 if gov["auto_total_allowed"] else len(gov["queue"][Level.AUTO]))
+    c2.metric("🟢 Otonom Satır", eff_auto_cnt)
+    c3.metric("🟡 Yönetici Satır", eff_mgr_cnt)
     c4.metric("🔴 Kriz Masası Satır", len(gov["queue"][Level.CRISIS]))
 
     with st.expander("Plan Kapısı Kural Gerekçeleri (P-00..P-05)", expanded=True):
@@ -318,23 +336,27 @@ def render_ybs_dashboard(
             if int(item["level"]) in lvl_filter
             and (not q_line.strip() or q_line.strip().lower() in item["key"].lower())
         ]
-        line_rows = [
-            {
-                "Sipariş": item["key"],
-                "Kritiklik": item["criticality"],
-                "Adet": item["qty"],
-                "Mal Bedeli": usd(item["goods_amount"]),
-                "Nakliye Payı": usd(item["shipping_share"]),
-                "Toplam Tutar": usd(item["amount"]),
-                "Rota Riski": f"{item['route_risk']:.2f}",
-                "Yetki Seviyesi": f"{_ICON[item['level']]} {item['label']}",
-                "Onay Mercii": item["owner"],
-                "SLA (dk)": item["sla_min"],
-                "Tetiklenen Kural": " | ".join(item["reasons"]),
-            }
-            for item in filtered_lines
-        ]
-        st.dataframe(pd.DataFrame(line_rows), width="stretch")
+        if filtered_lines:
+            line_rows = [
+                {
+                    "Sipariş": item["key"],
+                    "Kritiklik": item["criticality"],
+                    "Adet": item["qty"],
+                    "Mal Bedeli": usd(item["goods_amount"]),
+                    "Nakliye Payı": usd(item["shipping_share"]),
+                    "Toplam Tutar": usd(item["amount"]),
+                    "Rota Riski": f"{item['route_risk']:.2f}",
+                    "Satır Yetkisi": f"{_ICON[item['level']]} {item['label']}",
+                    "Kümülatif Yetki": f"{_ICON[item['cumulative_level']]} {item['cumulative_label']}",
+                    "Onay Mercii": item["owner"],
+                    "SLA (dk)": item["sla_min"],
+                    "Tetiklenen Kural": " | ".join(item["cumulative_reasons"]),
+                }
+                for item in filtered_lines
+            ]
+            st.dataframe(pd.DataFrame(line_rows), width="stretch", hide_index=True)
+        else:
+            st.info("Seçili filtreye uygun sipariş satırı bulunamadı.")
         st.caption(
             "Not: Satır yetki tutarı üstteki tablo ile birebir aynı olacak şekilde "
             "`Mal Bedeli + Orantılı Sabit Nakliye Payı = Toplam Tutar` olarak hesaplanır."
@@ -348,28 +370,55 @@ def render_ybs_dashboard(
         f"aksi hâlde insan onayı zorunludur."
     )
 
+    latest_decisions = log.latest_decision_by_target()
     auto_lines = gov["queue"][Level.AUTO]
+    pending_auto = [item for item in auto_lines if item["key"] not in latest_decisions]
     if auto_lines and not gov["auto_total_allowed"]:
         st.warning(
             f"Plandaki Seviye 0 otonom satırların toplamı ({usd(gov['auto_lines_total'])}) "
-            f"otonom limiti ({usd(r.auto_limit)}) aştığı için otonom yürütme kilitlidir; insan onayı gerekir."
+            f"otonom limiti ({usd(r.auto_limit)}) aştığı için otonom yürütme kilitlidir (`S-08`); insan onayı gerekir."
         )
-    elif auto_lines and st.button(
-        f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(auto_lines)} satır · {usd(gov['auto_lines_total'])})",
+    elif pending_auto and st.button(
+        f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(pending_auto)} satır · {usd(gov['auto_lines_total'])})",
         key="ybs_batch_auto",
     ):
-        for item in auto_lines:
-            log.auto_execute(
-                item["key"],
-                f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
-                level=item["level"],
-                auto_total=gov["auto_lines_total"],
-                auto_limit=r.auto_limit,
-            )
-        st.success(f"{len(auto_lines)} otonom sipariş denetim izine işlendi.")
-        st.rerun()
+        executed = 0
+        errors: list[str] = []
+        for item in pending_auto:
+            try:
+                log.auto_execute(
+                    item["key"],
+                    f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
+                    level=item["level"],
+                    auto_total=gov["auto_lines_total"],
+                    auto_limit=r.auto_limit,
+                )
+                executed += 1
+            except ValueError as err:
+                errors.append(str(err))
+        if errors:
+            st.error(" · ".join(errors))
+        if executed:
+            st.success(f"{executed} otonom sipariş denetim izine işlendi.")
+            st.rerun()
+    elif auto_lines:
+        st.success("Tüm Seviye 0 otonom satırlar denetim izinde karara bağlandı.")
 
-    line_keys = [item["key"] for item in gov["lines"]] or ["PLAN"]
+    # Plan Kapısı + eksik onay durumu özeti (Kriz Karar Süresi KPI'ının ölçülmesi için)
+    if gov["plan_level"] > Level.AUTO:
+        gate_done = PLAN_GATE_TARGET in latest_decisions or "PLAN" in latest_decisions
+        if not gate_done:
+            st.info(
+                f"Plan Kapısı ({_ICON[gov['plan_level']]} {gov['plan_label']}) henüz onaylanmadı. "
+                f"Aşağıdaki formdan `{PLAN_GATE_TARGET}` hedefini **{gov['plan_owner']}** rolüyle onaylayabilirsiniz; "
+                "tüm zorunlu satırlar + Plan Kapısı tamamlandığında **Kriz Karar Süresi** KPI'ı ölçülür."
+            )
+
+    line_keys = [item["key"] for item in gov["lines"]]
+    if gov["plan_level"] > Level.AUTO:
+        line_keys = [PLAN_GATE_TARGET, *line_keys]
+    elif not line_keys:
+        line_keys = ["PLAN"]
     with st.form("ybs_action_form", clear_on_submit=True):
         f1, f2, f3 = st.columns(3)
         action = f1.selectbox(
@@ -381,7 +430,7 @@ def render_ybs_dashboard(
                 "Otonom Siparişi Geri Al (30 dk)",
             ],
         )
-        target = f2.selectbox("Hedef Sipariş", line_keys)
+        target = f2.selectbox("Hedef Sipariş / Plan Kapısı", line_keys)
         actor = f3.selectbox("Karar Veren Rol", list(UI_HUMAN_ROLES))
         detail = st.text_input("İşlem Detayı", value=f"{plan.get('name', 'Plan')} üzerinden işlem")
         reason = st.text_input(
@@ -391,7 +440,10 @@ def render_ybs_dashboard(
         submitted = st.form_submit_button("Kararı Denetim İzine Kaydet")
 
     if submitted:
-        line_lvl = next((x["level"] for x in gov["lines"] if x["key"] == target), gov["plan_level"])
+        if target in (PLAN_GATE_TARGET, "PLAN"):
+            line_lvl = gov["plan_level"]
+        else:
+            line_lvl = next((x["level"] for x in gov["lines"] if x["key"] == target), gov["plan_level"])
         try:
             if action.startswith("Otonom Yürüt"):
                 log.auto_execute(
