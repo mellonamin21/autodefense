@@ -67,7 +67,15 @@ def render_alternatives(
     cov = (plan.get("coverage") or {}).get(cid, comp["target_coverage_days"])
     alts = component_alternatives(state, cid, weights, use_penalty, coverage_days=cov)
     if not alts:
-        st.info("Bu bileşen için tanımlı tedarikçi bulunmuyor.")
+        has_zero_cap = any(
+            cid in (s.get("capabilities") or {})
+            for s in state.get("suppliers", [])
+            if s.get("status") != "DISRUPTED"
+        )
+        if has_zero_cap:
+            st.error("Bu bileşen için aktif tedarikçi kapasitesi 0 — hiçbir tedarikçi karşılayamıyor.")
+        else:
+            st.info("Bu bileşen için tanımlı tedarikçi bulunmuyor.")
         return
     eligible = [a for a in alts if a["eligible"]]
     if len(eligible) < 2:
@@ -167,6 +175,15 @@ def render_projection(
             annotation_text=", ".join(labels),
             annotation_position="top left",
         )
+    comp = comp_map[cid]
+    target_days = int(comp["target_coverage_days"])
+    fig.add_vline(
+        x=target_days,
+        line_dash="dash",
+        line_color="#6c757d",
+        annotation_text=f"Plan ufku ({target_days}g)",
+        annotation_position="bottom left",
+    )
     fig.update_layout(
         xaxis_title="Gün", yaxis_title="Stok (adet)", height=360,
         margin={"l": 20, "r": 20, "t": 30, "b": 40},
@@ -174,13 +191,21 @@ def render_projection(
     )
     st.plotly_chart(fig, width="stretch", key=f"proj_chart_{cid}")
     na, wp = p["first_stockout_no_action"], p["first_stockout_plan"]
+    cons = float(comp["daily_consumption"])
+    dos_txt = f"{comp['current_stock'] / cons:.1f} gün" if cons > 0 else "—"
     if na is None:
         st.success("Müdahalesiz bile bu ufukta stok tükenmiyor.")
     elif wp is None:
-        st.success(f"Müdahalesiz stok **{na}. günde** tükenir; seçilen plan ile ufuk boyunca tükenme **yok**.")
+        st.success(f"Müdahalesiz stok ömrü **{dos_txt}** ({na}. günde eksik başlar); seçilen plan ile ufuk boyunca tükenme **yok**.")
+    elif wp > target_days:
+        st.success(
+            f"{target_days} günlük plan hedefi boyunca stok tükenmesi **yok** "
+            f"(ek sipariş verilmezse plan ufku sonrasında, {wp}. günde eksik başlar)."
+        )
     else:
         st.warning(
-            f"Müdahalesiz stok **{na}. günde** tükenir; seçilen planda da **{wp}. günde** tükenme var "
+            f"Müdahalesiz stok ömrü **{dos_txt}** ({na}. günde eksik başlar); "
+            f"seçilen planda da {target_days} günlük hedef içinde **{wp}. günde** tükenme var "
             "(sevkiyat gecikmesi veya bütçe/kapasite kısıtı)."
         )
 
@@ -246,25 +271,3 @@ def render_live_impact(
         st.markdown("**Rota / tedarikçi değişimi (başlangıç krizine göre):**\n\n" + "\n".join(f"- {s}" for s in shifts))
     else:
         st.caption("Rota / tedarikçi dağılımı başlangıç planıyla aynı.")
-
-    pk = decision_packages(gov, auto_limit)
-    if pk:
-        st.markdown("**Bileşen karar paketleri** (paket yetkisi = satırların en yüksek seviyesi)")
-        st.dataframe(
-            pd.DataFrame([
-                {
-                    "Bileşen": p["component"],
-                    "Kritiklik": p["criticality"],
-                    "Tedarikçiler": p["suppliers"],
-                    "Adet": p["qty"],
-                    "Paket tutarı": usd(p["spend"]),
-                    "Maks. rota riski": f"{p['max_route_risk']:.2f}",
-                    "Karar durumu": f"{_ICON[p['level']]} {p['label']}",
-                    "Onay mercii": p["owner"],
-                    "Otonom satır": f"{p['auto_lines']}/{p['lines']}",
-                    "Gerekçe": " | ".join(p["reasons"]),
-                }
-                for p in pk
-            ]),
-            width="stretch", hide_index=True,
-        )

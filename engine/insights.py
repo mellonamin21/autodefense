@@ -303,13 +303,22 @@ def mode_mix(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def route_shifts(base_plan: dict[str, Any], plan: dict[str, Any]) -> list[str]:
     """Güncel plan başlangıca göre hangi bileşende hangi rota/tedarikçi değişimini yaptı?"""
     b, c = mode_mix(base_plan), mode_mix(plan)
+    comp_unmet = {
+        comp["id"]: int(comp.get("unmet", 0))
+        for comp in plan.get("components", [])
+        if "id" in comp
+    }
     msgs = []
     for cid in sorted(set(b) | set(c)):
         pb, pc = b.get(cid), c.get(cid)
         if pb is None and pc is not None:
             msgs.append(f"{cid}: yeni sipariş açıldı ({', '.join(pc['suppliers'])}; baskın mod {pc['dominant']})")
         elif pb is not None and pc is None:
-            msgs.append(f"{cid}: sipariş ihtiyacı kalmadı")
+            unmet = comp_unmet.get(cid, 0)
+            if unmet > 0:
+                msgs.append(f"{cid}: aktif tedarikçi kapasitesi yok — {unmet} adet karşılanamıyor")
+            else:
+                msgs.append(f"{cid}: sipariş ihtiyacı kalmadı")
         elif pb and pc:
             parts = []
             if pb["dominant"] != pc["dominant"]:

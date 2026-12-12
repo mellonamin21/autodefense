@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from engine.audit import UI_HUMAN_ROLES, AuditLog
+from engine.audit import APPROVE, ESCALATE, SLA_BREACH, UI_HUMAN_ROLES, AuditLog
 from engine.deadline import analyze_decision_deadlines
 from engine.governance import LEVEL_LABELS, Level, evaluate_plan_governance, usd
 from engine.override import (
@@ -42,16 +42,20 @@ def _sim_now() -> datetime:
     return datetime.now(timezone.utc) + timedelta(minutes=offset)
 
 
+def _delta_usd(val: float) -> str:
+    return f"{val:+,.0f}".replace(",", ".") + " $"
+
+
 def _render_plan_diff(diff: PlanDiff, title: str) -> None:
     st.markdown(f"#### {title}")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Toplam Maliyet", usd(diff.total_cost_after), f"{diff.total_cost_delta:+,.0f} $", delta_color="inverse")
-    c2.metric("Sabit Nakliye", usd(diff.fixed_shipping_after), f"{diff.fixed_shipping_delta:+,.0f} $", delta_color="inverse")
+    c1.metric("Toplam Maliyet", usd(diff.total_cost_after), _delta_usd(diff.total_cost_delta), delta_color="inverse")
+    c2.metric("Sabit Nakliye", usd(diff.fixed_shipping_after), _delta_usd(diff.fixed_shipping_delta), delta_color="inverse")
     c3.metric("Kritik Stoksuz Gün", f"{diff.critical_stockout_days_after:.1f} g", f"{diff.critical_stockout_days_delta:+.1f} g", delta_color="inverse")
     c4.metric("Karşılanamayan Talep", f"{diff.unmet_total_after} adet", f"{diff.unmet_delta:+d} adet", delta_color="inverse")
 
     c5, c6, c7, c8 = st.columns(4)
-    c5.metric("Malzeme Maliyeti", usd(diff.goods_cost_after), f"{diff.goods_cost_delta:+,.0f} $", delta_color="inverse")
+    c5.metric("Malzeme Maliyeti", usd(diff.goods_cost_after), _delta_usd(diff.goods_cost_delta), delta_color="inverse")
     c6.metric("Rota Riski", f"{diff.avg_route_risk_after:.2f}", f"{diff.route_risk_delta:+.2f}", delta_color="inverse")
     c7.metric("Bütçe Aşımı (%)", f"%{diff.budget_overrun_pct_after:.1f}", f"{diff.budget_overrun_delta:+.1f}", delta_color="inverse")
     c8.markdown(
@@ -121,10 +125,15 @@ def render_decision_support_suite(
     include_transit: bool = False,
     session: PlanSession | None = None,
     audit_log: AuditLog | None = None,
+    workflow: ApprovalWorkflow | None = None,
+    sla_snaps: list[Any] | None = None,
 ) -> None:
     """Bütünleşik Karar Destek Paneli: Override Fark, Bütçe Eğrisi, Kök Neden, SLA, Kısmi Onay, Karar Son Saati."""
     st.divider()
     st.subheader("Akıllı Kriz Karar Destek ve Yönetişim Merkezi")
+    ds_flash = st.session_state.pop("ds_flash_success", None)
+    if ds_flash:
+        st.success(ds_flash)
 
     r = resolve_ybs_rules(rules, state)
     rule_sig = (
@@ -166,20 +175,24 @@ def render_decision_support_suite(
         st.session_state.setdefault("ds_clock_offset_min", 0)
 
     active_plan = session.active_plan
-    wf_sig = (
-        active_plan.get("name"),
-        tuple(
-            sorted(
-                (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
-                for l in active_plan.get("lines", [])
-            )
-        ),
-        state.get("scenario_id"),
-        rule_sig,
-    )
-    if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
-        st.session_state["ds_wf_sig"] = wf_sig
-        st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
+    if workflow is None:
+        wf_sig = (
+            active_plan.get("name"),
+            tuple(
+                sorted(
+                    (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
+                    for l in active_plan.get("lines", [])
+                )
+            ),
+            state.get("scenario_id"),
+            rule_sig,
+        )
+        if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
+            st.session_state["ds_wf_sig"] = wf_sig
+            st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
+        wf: ApprovalWorkflow = st.session_state["ds_workflow"]
+    else:
+        wf = workflow
 
     log: AuditLog = (
         audit_log
@@ -191,10 +204,12 @@ def render_decision_support_suite(
             clock=_sim_now,
         )
     )
-    wf: ApprovalWorkflow = st.session_state["ds_workflow"]
-    wf.sync_from_audit_log(log)
+    if sla_snaps is None:
+        wf.sync_from_audit_log(log)
+        sla_snaps = wf.check_slas(audit_log=log)
     gov = evaluate_plan_governance(active_plan, state, r)
-    sla_snaps = wf.check_slas(audit_log=log)
+    prio_order = {item.target_id: idx for idx, item in enumerate(wf.prioritized_queue())}
+    sla_snaps = sorted(sla_snaps, key=lambda s: prio_order.get(s.target_id, 999))
 
     t_mgr, t_crisis, t_jury = st.tabs(
         [
@@ -233,12 +248,27 @@ def render_decision_support_suite(
             reopt = oc4.checkbox("Kalanı Yeniden Optimize Et", value=True, key="ds_ov_reopt")
 
             oa1, oa2 = st.columns([1, 2])
-            ov_actor = oa1.selectbox("Karar Veren Rol", list(UI_HUMAN_ROLES), key="ds_ov_actor")
+            default_ov_actor_idx = (
+                list(UI_HUMAN_ROLES).index("Kriz Masası")
+                if gov["cumulative_effective_level"] == Level.CRISIS and "Kriz Masası" in UI_HUMAN_ROLES
+                else 0
+            )
+            ov_actor = oa1.selectbox(
+                "Karar Veren Rol",
+                list(UI_HUMAN_ROLES),
+                index=default_ov_actor_idx,
+                key="ds_ov_actor",
+            )
             ov_reason = oa2.text_input(
                 "Override Gerekçesi (onay için zorunlu)",
                 placeholder="Örn. Rota riskini düşürmek için SUP-02 hava kargo seçildi",
                 key="ds_ov_reason",
             )
+            if gov["cumulative_effective_level"] == Level.CRISIS and ov_actor not in ("Kriz Masası", "Üst Komuta"):
+                st.caption(
+                    "Not: Plan Kapısı Seviye 2 (Kriz Masası) olduğu için override onayı yalnızca "
+                    "`Kriz Masası` veya `Üst Komuta` rolüyle kaydedilebilir."
+                )
 
             if st.button("Override Etkisini Hesapla (Önizle)", key="ds_ov_preview_btn"):
                 try:
@@ -260,9 +290,18 @@ def render_decision_support_suite(
 
             ov_prev: OverridePreview | None = st.session_state.get("ds_override_preview")
             if ov_prev is not None and not ov_prev.committed:
+                inputs_changed = (
+                    ov_prev.request.component_id != sel_line["component"]
+                    or ov_prev.request.old_supplier_id != sel_line["supplier"]
+                    or ov_prev.request.new_supplier_id != new_sup
+                    or ov_prev.request.new_quantity != int(new_qty)
+                    or ov_prev.request.reoptimize_remaining != reopt
+                )
+                if inputs_changed:
+                    st.warning("Parametreler önizlemeden sonra değişti; onaylamadan önce 'Override Etkisini Hesapla (Önizle)' ile yenileyin.")
                 _render_plan_diff(ov_prev.diff, "Override Fark Önizlemesi (Henüz Kaydedilmedi)")
                 b1, b2 = st.columns(2)
-                if b1.button("Override Değişikliğini Onayla ve Uygula", key="ds_ov_commit_btn", type="primary"):
+                if b1.button("Override Değişikliğini Onayla ve Uygula", key="ds_ov_commit_btn", type="primary", disabled=inputs_changed):
                     try:
                         refreshed_req = OverrideRequest(
                             component_id=ov_prev.request.component_id,
@@ -278,7 +317,7 @@ def render_decision_support_suite(
                         commit_override(session, refreshed, state, rules, log)
                         st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
                         st.session_state["ds_override_preview"] = None
-                        st.success("Override atomik olarak uygulandı ve denetim izine kaydedildi.")
+                        st.session_state["ds_flash_success"] = "Override atomik olarak uygulandı ve denetim izine kaydedildi."
                         st.rerun()
                     except ValueError as err:
                         st.error(str(err))
@@ -296,14 +335,19 @@ def render_decision_support_suite(
             ]
             if len(visible_lines) > 12:
                 st.caption(f"İlk 12 satır gösteriliyor (eşleşen: {len(visible_lines)} / toplam {len(lines)} satır). Arama kutusuyla diğer satırlara erişebilirsiniz.")
-            approved_set = st.session_state.get("ds_approved_keys", set())
+            log_approved = {
+                k for k, e in log.latest_decision_by_target().items() if e.action == APPROVE
+            }
+            approved_set = set(st.session_state.get("ds_approved_keys", set())) | log_approved
+            gov_amount_map = {item["key"]: float(item["amount"]) for item in gov.get("lines", [])}
             rp_decs: list[LineDecision] = []
             for ln in visible_lines[:12]:
                 k = f"{ln['component']}/{ln['supplier']}"
                 is_app = k in approved_set
                 rc1, rc2, rc3 = st.columns([2, 1, 2])
                 badge = " ✅" if is_app else ""
-                rc1.write(f"**{k}**{badge} ({ln['qty']} adet · {usd(ln['qty'] * ln['unit_cost'])})")
+                line_total = gov_amount_map.get(k, float(ln["qty"]) * float(ln["unit_cost"]))
+                rc1.write(f"**{k}**{badge} ({ln['qty']} adet · {usd(line_total)})")
                 default_idx = 0 if is_app else 2
                 act_s = rc2.selectbox(
                     "Karar", [a.value for a in LineAction], index=default_idx, key=f"ds_rp_act_{k}", label_visibility="collapsed"
@@ -318,7 +362,7 @@ def render_decision_support_suite(
                         rp_decs,
                         state,
                         rules,
-                        previously_approved_keys=st.session_state["ds_approved_keys"],
+                        previously_approved_keys=approved_set,
                         existing_excluded_pairs=frozenset(st.session_state["ds_excluded_pairs"]),
                         include_transit=include_transit,
                     )
@@ -347,7 +391,7 @@ def render_decision_support_suite(
                             st.session_state["ds_excluded_pairs"].add((cid, sid))
                         st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
                         st.session_state["ds_replan_preview"] = None
-                        st.success("Kısmi onay/ret uygulandı ve kalan talep yeniden planlandı.")
+                        st.session_state["ds_flash_success"] = "Kısmi onay/ret uygulandı ve kalan talep yeniden planlandı."
                         st.rerun()
                     except ValueError as err:
                         st.error(str(err))
@@ -398,6 +442,11 @@ def render_decision_support_suite(
                 ),
                 width="stretch",
                 hide_index=True,
+            )
+            st.caption(
+                f"Not: `Kaybedilen Güvenli Seçenek` sütunu {dl.safety_buffer_days} günlük güvenlik tamponunu aşan "
+                "tedarikçileri sayar; gün sonu ayrık stok simülasyonu teslimat gün içi tüketimden önce işlendiği için "
+                "14G ceza artışı tampon ihlalinden daha geç yansıyabilir."
             )
 
     # ------------------------------------------------------------------
@@ -499,6 +548,11 @@ def render_decision_support_suite(
             st.rerun()
         if sc5.button("Saati Sıfırla", key="ds_clk_reset"):
             st.session_state["ds_clock_offset_min"] = 0
+            now_utc = datetime.now(timezone.utc)
+            log.entries[:] = [
+                e for e in log.entries
+                if not (e.ts > now_utc and e.action in (SLA_BREACH, ESCALATE))
+            ]
             st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
             st.rerun()
 
@@ -532,7 +586,8 @@ def render_decision_support_suite(
         conc = gov["concentration"]
         jc1, jc2, jc3 = st.columns(3)
         jc1.metric("En Yüksek Tedarikçi Payı", f"%{conc.max_supplier_share_pct:.1f}")
-        jc2.metric("Tedarikçi HHI", f"{conc.supplier_hhi:.0f}")
+        hhi_band = "Yüksek (>2500)" if conc.supplier_hhi > 2500 else ("Orta (1500–2500)" if conc.supplier_hhi >= 1500 else "Düşük (<1500)")
+        jc2.metric("Tedarikçi HHI", f"{conc.supplier_hhi:.0f}", hhi_band, delta_color="off")
         jc3.metric("Kümülatif Yetki İhlali", f"{len(gov['cumulative_violations'])} kural")
 
         if gov["cumulative_violations"]:

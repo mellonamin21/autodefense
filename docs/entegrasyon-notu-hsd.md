@@ -23,8 +23,8 @@ render_ybs_dashboard(p, state, rules)
 ```
 
 Bu çağrı ekrana şu 3 eksik YBS bileşenini doğrudan ekler:
-1. **Plan Kapısı (`P-00..P-04`) ve Kural Kodlu Satır Onay Kuyruğu (`S-00..S-05`):** Otonom / Yönetici / Kriz Masası sayaçları, SLA süreleri (`0 / 30 / 10 dk`) ve satır bazlı gerekçe tablosu.
-2. **5 Canlı KPI Kartı:** Kritik Stok Tükenme Oranı, Kriz Karar Süresi, Acil Maliyet Sapması, Otonom Karar İsabeti ve Otonom Sipariş Payı.
+1. **Plan Kapısı (`P-00..P-05`) ve Kural Kodlu Satır Onay Kuyruğu (`S-00..S-08`):** Otonom / Yönetici / Kriz Masası sayaçları, SLA süreleri (`0 / 30 / 10 dk`) ve satır bazlı gerekçe tablosu.
+2. **5 Canlı KPI Kartı:** Kritik Stok Tükenme Oranı, Kriz Karar Süresi, Acil Maliyet Sapması, Otonom Öneri Kabul Oranı ve Otonom Sipariş Payı.
 3. **İnsan-Döngüde Onay, Gerekçeli Override ve 30 dk Otonom Geri Alma + CSV Denetim İzi (`AuditLog`).**
 
 ---
@@ -33,7 +33,7 @@ Bu çağrı ekrana şu 3 eksik YBS bileşenini doğrudan ekler:
 
 - **Harika hizalama:** `4f0c31b` ile HSD tarafı da **satır bazlı (`tedarikçi × bileşen`)** sipariş yetkisine ve ayrışan `En Ekonomik` planına geçti; bu YBS modeliyle birebir örtüşüyor.
 - **Satır tutarı hizalandı:** Hem HSD üst tablosu (`plan["orders"]`) hem YBS onay kuyruğu (`engine/governance.py`, `ui/ybs_views.py`) satır tutarını **`Mal Bedeli + Orantılı Sabit Nakliye Payı = Toplam Tutar`** olarak birebir aynı hesaplar. Tekil satır kuralı (`S-03`) birim doğrulaması `CMP-103/SUP-04 = 41.300 $` örneğiyle (`40.000 $` ve `30.000 $` eşiklerinde `Otonom → Yönetici Onayı`), canlı `Dengeli (önerilen)` planında ise `TEST-1C (30.000 $)` kümülatif otonom satır toplamı (`37.133 $ > 30.000 $`) üzerinden toplu otonom yürütmeyi kilitleyerek gösterilir.
-- **Acil Maliyet Sapması açıklaması eklendi:** KPI kartının altında baz maliyetin kesintiye uğrayan deniz yolu fiyatı (`SUP-01`/`SUP-05`) olduğu ve ek prim karşılığında önlenen müdahalesiz stok tükenme cezası (`1.578.000 $`) canlı gösterilir.
+- **Acil Maliyet Sapması açıklaması eklendi:** KPI kartının altında baz maliyetin kesintiye uğrayan deniz yolu fiyatı (`SUP-01`/`SUP-05`) olduğu ve ek prim (`+128.120 $`) karşılığında müdahalesiz `1.578.000 $` stok tükenme cezasının `591.000 $` seviyesine indirildiği (**`987.000 $` ceza önlendi**) canlı gösterilir.
 - **Sağlamlaştırmalar (Tamamlandı):**
   1. `engine/allocate.py` içinde `if s.get("status") == "DISRUPTED": continue` filtresi eklendi (`test_01_disrupted_supplier_excluded_from_allocation` ile doğrulanır).
   2. `app.py` içinde `resolve_ybs_rules()` + `st.stop()` koruması eklendi (`auto_limit > manager_limit` durumunda plan hesaplaması durdurulur; `test_08_app_stops_before_plans_on_inconsistent_rules` ile doğrulanır).

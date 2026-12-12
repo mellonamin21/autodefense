@@ -10,7 +10,7 @@ Bu dosya, `autodefense` reposunda çalışan tüm geliştiriciler (Kişi A — H
 
 **Mimari Desen:** Tek süreçli **Streamlit** arayüzü (`app.py`, `ui/`) + arayüzden tamamen bağımsız saf Python karar ve yönetişim motoru (`engine/`).
 
-- **Tek Yönlü Akış:** `data/senaryo-1-tedarik-verisi.json` (+ What-If parametreleri) → `rules/rules.json` → stok ömrü ve darboğaz analizi → çok kriterli tedarikçi skorlama ve bölünmüş atama (split-order) → 3 karşılaştırmalı plan (`En Hızlı`, `En Ekonomik`, `Dengeli (önerilen)`) → iki katmanlı yetki değerlendirmesi (satır bazlı `S-00..S-05` + plan kapısı `P-00..P-04`) → KPI ve denetim izi (`AuditLog`) → canlı Streamlit ekranı.
+- **Tek Yönlü Akış:** `data/senaryo-1-tedarik-verisi.json` (+ What-If parametreleri) → `rules/rules.json` → stok ömrü ve darboğaz analizi → çok kriterli tedarikçi skorlama ve bölünmüş atama (split-order) → 3 karşılaştırmalı plan (`En Hızlı`, `En Ekonomik`, `Dengeli (önerilen)`) → iki katmanlı yetki değerlendirmesi (satır bazlı `S-00..S-08` + plan kapısı `P-00..P-05`) → KPI ve denetim izi (`AuditLog`) → canlı Streamlit ekranı.
 - **Durumsuz Motor + Oturum İçi Denetim İzi:** Parametre veya eşik değiştiğinde tüm planlar anlık yeniden hesaplanır; onay/override/geri alma geçmişi `st.session_state` içindeki `AuditLog` nesnesinde tutulur.
 - **Tek Doğruluk Kaynağı (`rules/rules.json` + `governance_rules`):** YBS kuralları `rules/rules.json` dosyasından yönetilir; canlı What-If değişiklikleri (ör. `TEST-1C`) çalışma anında bu sözlüğü günceller. Kod içine sabit eşik gömülmez.
 
@@ -33,7 +33,7 @@ autodefense/
 │   ├── plans.py                        # [Kişi A] 3 profil plan üretimi
 │   ├── whatif.py                       # [Kişi A] Stres testi presetleri
 │   ├── ybs_rules.py                    # [Kişi B] Kural doğrulama ve tek doğruluk kaynağı yükleyici
-│   ├── governance.py                   # [Kişi B] İki katmanlı yetki matrisi (S-00..S-05, P-00..P-04, R-06)
+│   ├── governance.py                   # [Kişi B] İki katmanlı yetki matrisi (S-00..S-08, P-00..P-05, R-06)
 │   ├── audit.py                        # [Kişi B] Denetim izi, gerekçeli override, 30 dk geri alma
 │   └── kpi.py                          # [Kişi B] 5 ölçülebilir KPI hesaplayıcısı
 ├── ui/
@@ -69,7 +69,7 @@ autodefense/
    - Sabit nakliye ücreti tedarikçi başına **bir kez** sayılır; satır birim maliyetine katılmaz.
    - Satır risk eşiği karşılaştırmasında doğrudan `route_disruption_risk` kullanılır.
    - `DISRUPTED` durumundaki tedarikçiler olağan otomatik aday listesine alınmaz (yalnızca açık manuel override ile seçilebilir).
-   - Ekranda her yetki kararının yanında tetiklenen kural kodu (`S-00..S-05`, `P-00..P-04`) ve somut sayısal gerekçesi gösterilir.
+   - Ekranda her yetki kararının yanında tetiklenen kural kodu (`S-00..S-08`, `P-00..P-05`) ve somut sayısal gerekçesi gösterilir.
 7. **Test Disiplini:** Her kural değişikliği, yeni özellik veya hata düzeltmesi için `tests/` altında test eklenir ve çalıştırılır.
 
 ---

@@ -204,11 +204,18 @@ def run_budget_scenarios(
     else:
         best = [p for p in points if abs(p.saved_critical_stockout_days - max_saved) <= _EPS]
         rec = best[0]
-        rec_note = (
-            f"Mevcut bütçe +%{rec.step_pct:g} ({rec.budget_usd:,.0f} $) seviyesi "
-            f"{rec.saved_critical_stockout_days:.1f} kritik stoksuz günü önleyerek en yüksek faydaya "
-            f"ilk ulaşan noktadır; daha fazla bütçe artışı ek kritik gün kazandırmaz."
-        )
+        if rec.critical_stockout_days > _EPS and rec == points[-1]:
+            rec_note = (
+                f"Test edilen en yüksek adım olan mevcut bütçe +%{rec.step_pct:g} ({rec.budget_usd:,.0f} $) "
+                f"seviyesi {rec.saved_critical_stockout_days:.1f} kritik stoksuz günü önlüyor; "
+                f"kalan {rec.critical_stockout_days:.1f} kritik gün için daha yüksek bütçe veya kök neden analizi incelenmelidir."
+            )
+        else:
+            rec_note = (
+                f"Mevcut bütçe +%{rec.step_pct:g} ({rec.budget_usd:,.0f} $) seviyesi "
+                f"{rec.saved_critical_stockout_days:.1f} kritik stoksuz günü önleyerek en yüksek faydaya "
+                f"ilk ulaşan noktadır; daha fazla bütçe artışı ek kritik gün kazandırmaz."
+            )
 
     persistent = points[-1].critical_stockout_ids if points else ()
     return BudgetTradeoffAnalysis(
