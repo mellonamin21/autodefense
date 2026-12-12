@@ -15,6 +15,7 @@ from engine.insights import effective_lines
 from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.loader import SYNTHETIC_NOTICE, is_synthetic_dataset
 from engine.ybs_rules import YbsRules, resolve_ybs_rules
+from ui.decision_views import active_audit_log_view
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
 _STATUS_COLOR = {"KRİTİK": "#d62728", "UYARI": "#ff7f0e", "NORMAL": "#2ca02c"}
@@ -261,7 +262,10 @@ def render_ybs_dashboard(
 
     gov = evaluate_plan_governance(plan, state, r)
     log = _get_audit_log(state, r)
-    kpis = compute_kpis(plan, state, log, r, gov_result=gov)
+    epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+    log.epoch_idx = epoch_idx
+    active_log = active_audit_log_view(log, epoch_idx)
+    kpis = compute_kpis(plan, state, active_log, r, gov_result=gov)
 
     # 1. Canlı Jüri Q&A Yanıt Paneli
     _render_live_jury_summary(plan, gov, state, rules, baseline_plan, base_state, base_rules)
@@ -333,7 +337,7 @@ def render_ybs_dashboard(
         for reason in gov["plan_reasons"]:
             st.write("• " + reason)
 
-    latest_decisions = log.latest_decision_by_target()
+    latest_decisions = active_log.latest_decision_by_target()
     if gov["lines"]:
         qf1, qf2 = st.columns([2, 1.5])
         q_line = qf1.text_input("Onay kuyruğunda ara (Bileşen / Tedarikçi)", "", key="ybs_queue_q")
@@ -410,6 +414,7 @@ def render_ybs_dashboard(
                         level=item["level"],
                         auto_total=gov["auto_lines_total"],
                         auto_limit=r.auto_limit,
+                        epoch_idx=epoch_idx,
                     )
                     executed += 1
                 except ValueError as err:
@@ -481,13 +486,14 @@ def render_ybs_dashboard(
                     level=line_lvl,
                     auto_total=gov["auto_lines_total"],
                     auto_limit=r.auto_limit,
+                    epoch_idx=epoch_idx,
                 )
             elif action.startswith("Yönetici"):
-                log.approve(target, actor, human_lvl, detail)
+                log.approve(target, actor, human_lvl, detail, epoch_idx=epoch_idx)
             elif action.startswith("Manuel Override"):
                 log.override(target, actor, human_lvl, detail, reason)
             else:
-                log.revert_auto(target, actor, reason)
+                log.revert_auto(target, actor, reason, epoch_idx=epoch_idx)
             st.session_state["ybs_flash_success"] = f"Kayıt eklendi: {action} ({target})"
             st.rerun()
         except ValueError as err:

@@ -288,7 +288,7 @@ def evaluate_plan_governance(
     if over > r.max_overrun_pct + _EPS:
         if math.isinf(over):
             msg = (
-                f"P-01: bütçe 0 $, plan maliyeti {usd(spend)} "
+                f"P-01: bütçe 0 $ (tavan aşımı), plan maliyeti {usd(spend)} "
                 f"(izin verilen aşım %{r.max_overrun_pct:g})"
             )
         else:
@@ -298,9 +298,11 @@ def evaluate_plan_governance(
             )
         hits.append((Level.CRISIS, msg))
     elif over > _EPS:
-        hits.append(
-            (Level.MANAGER, f"P-03: bütçe aşımı %{over:.1f} (0 - %{r.max_overrun_pct:g} bandı)")
-        )
+        if math.isinf(over):
+            msg = f"P-03: bütçe 0 $ (tavan aşımı), plan maliyeti {usd(spend)}"
+        else:
+            msg = f"P-03: bütçe aşımı %{over:.1f} (0 - %{r.max_overrun_pct:g} bandı)"
+        hits.append((Level.MANAGER, msg))
 
     if spend > r.manager_limit + _EPS:
         hits.append(

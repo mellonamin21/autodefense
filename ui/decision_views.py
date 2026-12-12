@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from engine.audit import APPROVE, ESCALATE, SLA_BREACH, UI_HUMAN_ROLES, AuditLog
+from engine.audit import APPROVE, DETECT, ESCALATE, SLA_BREACH, UI_HUMAN_ROLES, AuditLog
 from engine.deadline import analyze_decision_deadlines
 from engine.governance import LEVEL_LABELS, Level, evaluate_plan_governance, usd
 from engine.override import (
@@ -111,7 +111,12 @@ def active_audit_log_view(audit_log: AuditLog, epoch_idx: int) -> AuditLog:
         revert_window_min=int(audit_log.revert_window.total_seconds() // 60),
         clock=audit_log._clock,
     )
-    view.entries = list(audit_log.entries[epoch_idx:])
+    scoped = list(audit_log.entries[epoch_idx:])
+    if not any(e.action == DETECT for e in scoped):
+        first_detect = next((e for e in audit_log.entries[:epoch_idx] if e.action == DETECT), None)
+        if first_detect is not None:
+            scoped = [first_detect, *scoped]
+    view.entries = scoped
     return view
 
 

@@ -880,6 +880,7 @@ if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.sessio
     st.session_state["ds_workflow"] = ApprovalWorkflow(p, state, r_obj, clock=_sim_now)
 wf_shared: ApprovalWorkflow = st.session_state["ds_workflow"]
 audit_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+audit_log_shared.epoch_idx = audit_epoch_idx
 wf_shared.sync_from_audit_log(active_audit_log_view(audit_log_shared, audit_epoch_idx))
 sla_snaps_shared = wf_shared.check_slas(audit_log=audit_log_shared)
 
