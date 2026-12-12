@@ -27,6 +27,7 @@ from engine.plans import _resolve_profiles, build_all_plans, plan_display_name, 
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
+from ui.crisis_memory_view import render_crisis_memory_panel
 from ui.decision_views import render_decision_support_suite
 from ui.hsd_views import (
     render_alternatives,
@@ -617,6 +618,8 @@ if econ_p and bal_p:
                 f"({econ_p['total_loss']:,.0f} $) daha yüksek çıkmaktadır; bu nedenle '{rec_disp}' planı "
                 f"({rec_plan['total_loss']:,.0f} $) önerilmektedir."
             )
+
+render_crisis_memory_panel(state, rules, is_synthetic=is_synth)
 
 names = [p["name"] for p in plans]
 recommended_name = rec_plan["name"]

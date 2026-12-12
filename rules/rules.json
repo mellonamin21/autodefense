@@ -68,5 +68,17 @@
     "component_concentration_warning_pct": 50
   },
   "budget_scenario_overrun_steps_pct": [0, 5, 10, 15, 20, 30],
-  "deadline_safety_buffer_days": 0.5
+  "deadline_safety_buffer_days": 0.5,
+  "crisis_memory": {
+    "min_samples": 10,
+    "confidence_z": 1.96,
+    "crisis_type_map": {
+      "KRZ-01": "Deniz",
+      "KRZ-02": "Kara",
+      "KRZ-03": "Deniz",
+      "KRZ-04": "Hammadde",
+      "KRZ-05": "Hava",
+      "KRZ-06": "Hava koşulu"
+    }
+  }
 }
