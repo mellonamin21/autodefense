@@ -83,8 +83,8 @@ Yetki iki katmanda değerlendirilir:
 | --- | --- | --- | --- | --- | --- |
 | 1 | **Kritik Stok Tükenme Oranı** | Operasyonel | `(Tükenme/eksik yaşayan CRITICAL bileşen / Toplam CRITICAL bileşen) × 100` | `<= %0` | Bileşen sonuç tablosu |
 | 2 | **Kriz Karar Süresi** | Süreç | `Son karar zamanı − İlk kesinti tespit zamanı (dk)` | `<= 15 dk` | Denetim izi (`AuditLog`) |
-| 3 | **Acil Maliyet Sapması** | Finansal | `((Acil plan mal bedeli − Baz plan mal bedeli) / Baz plan mal bedeli) × 100` | `<= %18` | Plan karşılaştırma & baz fiyat |
-| 4 | **Otonom Karar İsabeti** | Yönetişim | `((Otonom + Onaylanan − Geri Alınan) / Toplam Öneri) × 100` | `>= %85` | Denetim izi (`AuditLog`) |
+| 3 | **Acil Maliyet Sapması** | Finansal | `((Acil plan toplam maliyeti [mal + sabit nakliye] − Baz mal bedeli) / Baz mal bedeli) × 100` | `<= %18` | Plan karşılaştırma & baz fiyat |
+| 4 | **Otonom Öneri Kabul Oranı** | Yönetişim | `(Değiştirilmeden kabul edilen tekil öneri / Toplam tekil öneri) × 100` *(saha doğrulaması değil, öneri kabul oranıdır)* | `>= %85` | Denetim izi (`AuditLog`, tekilleştirilmiş) |
 | 5 | **Otonom Sipariş Payı** | Yönetişim (Bilgi) | `(Seviye 0 satır sayısı / Toplam sipariş satırı) × 100` | Bilgi | Satır bazlı onay kuyruğu |
 
 > **Acil Maliyet Sapması Takas Notu (Jüri İçin Şeffaflık):** Alternatif acil tedarikçiler (hava/kara/çoklu-mod), kesintiye uğrayan deniz yolu birincil tedarikçilerine göre `%25–%80` daha pahalıdır. Bu KPI kırmızı (`> %18`) çıktığında sistem bunu gizlemez; *"acil tedarik prim maliyeti vs. önlenen günlük 45.000–60.000 $ stok tükenme cezası"* takasını görünür kılar.
@@ -98,9 +98,9 @@ Yetki iki katmanda değerlendirilir:
 | Bileşen | Ad | Kritiklik | Stok | Günlük Tüketim | Stok Ömrü (Stok ÷ Tüketim) | R-06 Durumu | 14 Günlük Açık (`14 × tüketim − stok`) | Baz Birim Maliyet (Birincil / En Ucuz) | Günlük Tükenme Cezası |
 | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
 | `CMP-105` | Kriptolu Haberleşme Çipi | `CRITICAL` | 21 | 7 | **3,0 gün** | KRİTİK (`<= 5`) | **77 adet** | `1.700 $` (`SUP-05`) | `60.000 $` |
-| `CMP-101` | Optik Sensör Modülü | `CRITICAL` | 36 | 9 | **4,0 gün** | KRİTİK (`<= 5`) | **90 adet** | `1.200 $` (`SUP-01`) | `45.000 $` |
-| `CMP-102` | Güç Kontrol Kartı | `CRITICAL` | 55 | 10 | **5,5 gün** | UYARI (`< 8`) | **85 adet** | `850 $` (`SUP-01`) | `38.000 $` |
-| `CMP-103` | Konnektör ve Kablo Demeti | `HIGH` | 140 | 20 | **7,0 gün** | UYARI (`< 8`) | **140 adet** | `210 $` (`SUP-05`) | `18.000 $` |
+| `CMP-101` | Yüksek Hassasiyetli Optik Sensör Modülü | `CRITICAL` | 36 | 9 | **4,0 gün** | KRİTİK (`<= 5`) | **90 adet** | `1.200 $` (`SUP-01`) | `45.000 $` |
+| `CMP-102` | Güç Kontrol ve Dağıtım Kartı | `CRITICAL` | 55 | 10 | **5,5 gün** | UYARI (`< 8`) | **85 adet** | `850 $` (`SUP-01`) | `38.000 $` |
+| `CMP-103` | Zırhlı Konnektör ve Kablo Demeti | `HIGH` | 140 | 20 | **7,0 gün** | UYARI (`< 8`) | **140 adet** | `210 $` (`SUP-05`) | `18.000 $` |
 | `CMP-104` | Termal Soğutma Bloğu | `MEDIUM` | 96 | 8 | **12,0 gün** | NORMAL (`>= 8`) | **16 adet** | `460 $` (`SUP-04`) | `9.500 $` |
 
 ### 4.2 Kritik Sipariş ve Stres Testi Doğrulamaları

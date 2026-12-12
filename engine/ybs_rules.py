@@ -132,6 +132,7 @@ def resolve_ybs_rules(
         str(k).strip().upper(): float(v) for k, v in merged["criticality_weights"].items()
     }
     _check_keys(crit_weights, ("CRITICAL", "HIGH", "MEDIUM"), f"{path.name}:criticality_weights")
+    crit_weights.setdefault("LOW", 0.5)
     for k, v in crit_weights.items():
         if v <= 0:
             raise ValueError(f"Kritiklik ağırlığı pozitif olmalıdır: {k}={v}")

@@ -23,6 +23,26 @@ _GOV_TO_RULE = {
 }
 
 
+_RULE_TO_GOV = {v: k for k, v in _GOV_TO_RULE.items()}
+
+
+def preset_to_changes(preset: dict[str, Any]) -> dict[str, Any]:
+    """Kısa anahtarlı PRESETS sözlüğünü apply_scenario_changes() uyumlu nokta-yollu (dot-path) formata çevirir."""
+    changes: dict[str, Any] = {}
+    for cid, val in preset.get("cons", {}).items():
+        changes[f"{cid}.daily_consumption"] = val
+    for cid, val in preset.get("stock", {}).items():
+        changes[f"{cid}.current_stock"] = val
+    for sid, val in preset.get("lead", {}).items():
+        changes[f"{sid}.lead_time_days"] = val
+    for (sid, cid), val in preset.get("cap", {}).items():
+        changes[f"{sid}.capabilities.{cid}.max_capacity"] = val
+    for rkey, val in preset.get("rule", {}).items():
+        gov_key = _RULE_TO_GOV.get(rkey, rkey)
+        changes[f"governance_rules.{gov_key}"] = val
+    return changes
+
+
 def apply_scenario_changes(
     state: dict[str, Any],
     rules: dict[str, Any],

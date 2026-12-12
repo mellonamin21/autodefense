@@ -12,7 +12,8 @@
   "criticality_weights": {
     "CRITICAL": 3,
     "HIGH": 2,
-    "MEDIUM": 1
+    "MEDIUM": 1,
+    "LOW": 0.5
   },
   "profiles": {
     "En Hızlı": {
