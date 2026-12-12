@@ -4,5 +4,42 @@
   "max_risk_auto": 0.25,
   "max_risk_manager": 0.55,
   "max_overrun_pct": 15,
-  "total_budget": 350000
+  "total_budget": 350000,
+  "critical_dos": 5,
+  "warning_dos": 8,
+  "override_requires_reason": true,
+  "auto_order_revert_window_minutes": 30,
+  "criticality_weights": {
+    "CRITICAL": 3,
+    "HIGH": 2,
+    "MEDIUM": 1
+  },
+  "profiles": {
+    "En Hızlı": {
+      "cost": 0.15,
+      "time": 0.70,
+      "risk": 0.15
+    },
+    "En Ekonomik": {
+      "cost": 0.70,
+      "time": 0.10,
+      "risk": 0.20
+    },
+    "Dengeli (önerilen)": {
+      "cost": 0.40,
+      "time": 0.30,
+      "risk": 0.30
+    }
+  },
+  "sla_minutes": {
+    "0": 0,
+    "1": 30,
+    "2": 10
+  },
+  "kpi_targets": {
+    "critical_stockout_rate_max_pct": 0,
+    "decision_time_max_min": 15,
+    "cost_deviation_max_pct": 18,
+    "autonomy_accuracy_min_pct": 85
+  }
 }

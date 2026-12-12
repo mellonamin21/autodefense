@@ -1,0 +1,115 @@
+# YBS Süreç Dönüşümü, Yetki Matrisi, KPI Kartı ve El Hesabı Doğrulama Paketi
+
+> **Senaryo:** Senaryo 1 — Arka Hat: Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi  
+> **Tek Doğruluk Kaynağı:** Bu belgedeki tüm sayısal eşikler `rules/rules.json` ve `engine/governance.py` ile **%100 birebir eşleşir**.
+
+---
+
+## 1. As-Is → To-Be Süreç Dönüşümü
+
+### 1.1 Mevcut Durum (As-Is) — Manuel ve Yavaş Satın Alma / Onay Akışı
+
+```mermaid
+flowchart LR
+    A["Stok Düşüşü / Liman Kesintisi Bildirimi"] --> B["Manuel E-posta ve Telefon ile Teyit"]
+    B --> C["Excel Üzerinde Teklif ve Kapasite Toplama"]
+    C --> D["Çok Katmanlı Islak / Manuel Yönetici İmzası"]
+    D --> E["Satın Alma Emri ve Sevkiyat"]
+```
+
+- **Mevcut Ortalama Karar Süresi (Varsayım):** `36 – 48 saat` *(senaryo başlangıç kıyas varsayımı)*.
+- **Tespit Edilen 3 Temel Darboğaz:**
+  1. **Geç Darboğaz Tespiti:** `CMP-105` (3,0 gün) ve `CMP-101` (4,0 gün) gibi kritik bileşenlerin stok tükenme tarihi dinamik olarak izlenmediği için müdahale geç başlar; günlük `45.000–60.000 $` tükenme cezası doğar.
+  2. **Tek Tip Üst Onay Yükü:** Düşük tutarlı ve düşük riskli acil siparişlerde (ör. `CMP-103/SUP-04`, `41.300 $`, risk `0,08`) bile çok katmanlı manuel onay beklenir; kritik zaman kaybedilir.
+  3. **Çok Kriterli Kıyas Eksikliği:** Alternatif tedarikçilerin birim maliyet, teslim süresi, kapasite limiti (`split-order` ihtiyacı) ve rota riski anlık kıyaslanamadığı için ya pahalı tek kaynak seçilir ya da kapasite açığı geç fark edilir.
+
+### 1.2 Hedef Durum (To-Be) — Otonom Tetiklenen & İnsan-Döngüde (HITL) Akış
+
+```mermaid
+flowchart LR
+    A["Anlık Veri & Darboğaz Tespiti (R-06)"] --> B["Karar Motoru: 3 Alternatif Plan & Split-Order"]
+    B --> C{"İki Katmanlı Yetki Kontrolü (Satır + Plan Kapısı)"}
+    C -- "Seviye 0: Tutar <= 50.000 $ & Risk <= 0,25" --> D["Otonom Sipariş + Denetim İzi (30 dk Geri Alma)"]
+    C -- "Seviye 1: 50.001–250.000 $ veya Risk 0,26–0,55" --> E["Tedarik Yöneticisi Tek-Tık Onay / Gerekçeli Override (SLA <= 30 dk)"]
+    C -- "Seviye 2: > 250.000 $ veya Risk > 0,55 veya Kritik Tükenme" --> F["Kriz Masası Eskalasyonu + 3 Plan Takası (SLA <= 10 dk)"]
+```
+
+- **Hedeflenen Ortalama Karar Süresi (Varsayım):** `< 15 dakika` *(sistem hesaplaması anlık; insan onayı SLA'sı Seviye 2 için `10 dk`, Seviye 1 için `<= 30 dk`)*.
+- **Beklenen Operasyonel Kazanım:** Kritik bileşenlerde stok tükenme riskinin minimuma indirilmesi, düşük riskli/tutarlı kalemlerin anında otonom yürütülmesi ve tüm insan müdahalelerinin tam denetim iziyle (Audit Log) kayıt altına alınması.
+
+---
+
+## 2. Yetki ve Onay Matrisi (`rules/rules.json` ile Birebir)
+
+Yetki iki katmanda değerlendirilir:
+1. **Sipariş Satırı Katmanı (`S-00..S-05`):** Her tedarikçi-bileşen siparişi kendi tutarı, doğrudan `route_disruption_risk` değeri ve kritik tükenme durumuna göre otonom yürütülür veya onaya düşer (`TEST-1C` burada anlık görünür).
+2. **Plan Kapısı Katmanı (`P-00..P-04`):** Tüm plan toplamının `350.000 $` acil bütçe tavanına göre aşım yüzdesi, önlenemeyen kritik tükenme ve kritik kapsama kısılması değerlendirilir.
+
+### 2.1 Yetki Seviyeleri ve SLA Tablosu
+
+| Karar Seviyesi | Tutar Eşiği (`rules.json`) | Risk / Kritiklik Koşulu (`rules.json`) | Sistem Yetkisi | Onay Mercii | SLA | Denetim / İstisna Kuralı |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Seviye 0 — Otonom** | `<= 50.000 $` (`auto_limit`) | `route_disruption_risk <= 0.25` (`max_risk_auto`) ve kritik tükenme yok | Otomatik aksiyon alır & `AuditLog`'a yazar | Sistem (Otonom) | `0 dk` (Anlık) | Yönetici **`30 dk`** içinde gerekçeli olarak geri alabilir (`revert_auto`) |
+| **Seviye 1 — Yönetici Onayı** | `50.001 $ – 250.000 $` (`manager_limit`) | Risk `0.26 – 0.55` (`max_risk_manager`), kritik bileşende tükenme (`S-05`), bütçe aşımı `%0–%15` (`P-03`) veya kritik kapsama kısılması (`P-04`) | Öneri paketi sunar, onay bekler | Tedarik / Operasyon Yöneticisi | `<= 30 dk` | Onay / manuel override için **gerekçe zorunlu** (`override_requires_reason: true`) |
+| **Seviye 2 — Kriz Masası** | `> 250.000 $` | Risk `> 0.55` (`S-02`), bütçe aşımı `> %15` (`P-01`) veya kritik bileşende önlenemeyen tükenme/eksik (`P-02`) | Acil eskalasyon + 3 karşılaştırmalı plan | Kriz Masası / Üst Komuta | `<= 10 dk` | Zorunlu gerekçe + kriz kayıt defteri (`AuditLog` CSV dışa aktarımı) |
+
+### 2.2 Kodda Tetiklenen Kural Kimlikleri
+
+| Kod | Katman | Koşul | Seviye |
+| --- | --- | --- | --- |
+| `R-06` | Darboğaz Alarmı | Stok ömrü `<= 5` gün → `KRİTİK`; `< 8` gün → `UYARI`; `>= 8` gün → `NORMAL` | Alarm |
+| `S-00` | Sipariş Satırı | Tutar `<= 50.000 $`, risk `<= 0,25` ve kritik tükenme yok | 0 (Otonom) |
+| `S-03` | Sipariş Satırı | `50.000 $ < tutar <= 250.000 $` | 1 (Yönetici) |
+| `S-04` | Sipariş Satırı | `0,25 < route_disruption_risk <= 0,55` (ör. `SUP-06` = `0,31`) | 1 (Yönetici) |
+| `S-05` | Sipariş Satırı | `CRITICAL` bileşende `stockout_days > 0` | 1 (Yönetici) |
+| `S-01` | Sipariş Satırı | `tutar > 250.000 $` | 2 (Kriz Masası) |
+| `S-02` | Sipariş Satırı | `route_disruption_risk > 0,55` (ör. kesintili tedarikçi manuel seçimi) | 2 (Kriz Masası) |
+| `P-00` | Plan Kapısı | Toplam harcama `<= 350.000 $`, kritik tükenme ve kritik kısma yok | 0 (Otonom) |
+| `P-03` | Plan Kapısı | Acil bütçe aşımı `%0 – %15` bandında | 1 (Yönetici) |
+| `P-04` | Plan Kapısı | Bütçe kısıtı nedeniyle `CRITICAL` bileşen kapsama günü düşürüldü | 1 (Yönetici) |
+| `P-01` | Plan Kapısı | Acil bütçe aşımı `> %15` | 2 (Kriz Masası) |
+| `P-02` | Plan Kapısı | `CRITICAL` bileşende önlenemeyen tükenme veya karşılanamayan miktar | 2 (Kriz Masası) |
+
+### 2.3 İstisna Yönetimi ve Denetim İzi (`engine/audit.py`)
+- **Gerekçesiz Override Yasağı:** `override_requires_reason: true` kuralı gereği boş gerekçe ile sistem önerisi değiştirilemez (`ValueError`).
+- **Otonom Geri Alma Penceresi:** Seviye 0 otonom siparişler yürütüldükten sonra **`30 dakika`** içinde gerekçe girilerek durdurulabilir (`revert_auto`); süre dolunca veya aynı sipariş ikinci kez geri alınmak istenirse sistem reddeder.
+- **Denetim İzi Alanları:** Zaman damgası (UTC), İşlem (`TESPIT` / `OTONOM` / `ONAY` / `OVERRIDE` / `GERI_ALMA`), Aktör, Hedef (`CMP-xxx/SUP-yy`), Seviye, Detay ve Gerekçe.
+
+---
+
+## 3. Operasyonel ve Yönetsel KPI Kartı (`engine/kpi.py`)
+
+| # | KPI Adı | Kategori | Hesaplama Formülü | Hedef (`rules.json`) | Ekran Veri Kaynağı |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **Kritik Stok Tükenme Oranı** | Operasyonel | `(Tükenme/eksik yaşayan CRITICAL bileşen / Toplam CRITICAL bileşen) × 100` | `<= %0` | Bileşen sonuç tablosu |
+| 2 | **Kriz Karar Süresi** | Süreç | `Son karar zamanı − İlk kesinti tespit zamanı (dk)` | `<= 15 dk` | Denetim izi (`AuditLog`) |
+| 3 | **Acil Maliyet Sapması** | Finansal | `((Acil plan mal bedeli − Baz plan mal bedeli) / Baz plan mal bedeli) × 100` | `<= %18` | Plan karşılaştırma & baz fiyat |
+| 4 | **Otonom Karar İsabeti** | Yönetişim | `((Otonom + Onaylanan − Geri Alınan) / Toplam Öneri) × 100` | `>= %85` | Denetim izi (`AuditLog`) |
+| 5 | **Otonom Sipariş Payı** | Yönetişim (Bilgi) | `(Seviye 0 satır sayısı / Toplam sipariş satırı) × 100` | Bilgi | Satır bazlı onay kuyruğu |
+
+> **Acil Maliyet Sapması Takas Notu (Jüri İçin Şeffaflık):** Alternatif acil tedarikçiler (hava/kara/çoklu-mod), kesintiye uğrayan deniz yolu birincil tedarikçilerine göre `%25–%80` daha pahalıdır. Bu KPI kırmızı (`> %18`) çıktığında sistem bunu gizlemez; *"acil tedarik prim maliyeti vs. önlenen günlük 45.000–60.000 $ stok tükenme cezası"* takasını görünür kılar.
+
+---
+
+## 4. El Hesabı Doğrulama Tablosu (`data/senaryo-1-tedarik-verisi.json`)
+
+### 4.1 Başlangıç Stok Ömrü, 14 Günlük Açık ve Baz Birim Maliyet
+
+| Bileşen | Ad | Kritiklik | Stok | Günlük Tüketim | Stok Ömrü (Stok ÷ Tüketim) | R-06 Durumu | 14 Günlük Açık (`14 × tüketim − stok`) | Baz Birim Maliyet (Birincil / En Ucuz) | Günlük Tükenme Cezası |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| `CMP-105` | Kriptolu Haberleşme Çipi | `CRITICAL` | 21 | 7 | **3,0 gün** | KRİTİK (`<= 5`) | **77 adet** | `1.700 $` (`SUP-05`) | `60.000 $` |
+| `CMP-101` | Optik Sensör Modülü | `CRITICAL` | 36 | 9 | **4,0 gün** | KRİTİK (`<= 5`) | **90 adet** | `1.200 $` (`SUP-01`) | `45.000 $` |
+| `CMP-102` | Güç Kontrol Kartı | `CRITICAL` | 55 | 10 | **5,5 gün** | UYARI (`< 8`) | **85 adet** | `850 $` (`SUP-01`) | `38.000 $` |
+| `CMP-103` | Konnektör ve Kablo Demeti | `HIGH` | 140 | 20 | **7,0 gün** | UYARI (`< 8`) | **140 adet** | `210 $` (`SUP-05`) | `18.000 $` |
+| `CMP-104` | Termal Soğutma Bloğu | `MEDIUM` | 96 | 8 | **12,0 gün** | NORMAL (`>= 8`) | **16 adet** | `460 $` (`SUP-04`) | `9.500 $` |
+
+### 4.2 Kritik Sipariş ve Stres Testi Doğrulamaları
+
+1. **Bütçe Darboğazı (`350.000 $`):** 5 bileşenin tamamını 14 güne çıkarmak aktif tedarikçilerle `~430.000–450.000 $` tutar. Bütçe kısıtı nedeniyle önce düşük kritiklikli (`MEDIUM`, `HIGH`), gerekirse `CRITICAL` bileşenlerin kapsama günü düşürülür (`P-04`).
+2. **Bölünmüş Sipariş (Split-Order) Örneği:**
+   - `CMP-101` (90 adet, 4 gün ömür): `SUP-02` (2 gün, kapasite 45, `2.150 $`) + `SUP-03` (4 gün, kapasite 70, `1.580 $`) bölünmesi gerekir.
+   - `CMP-105` (77 adet, 3 gün ömür): 3 günden önce yetişen tek tedarikçi `SUP-02` (2 gün, kapasite 40); kalan miktar `SUP-04` (3 gün, kapasite 25) / `SUP-06` (5 gün, kapasite 70, risk `0,31` → `S-04` ile her zaman Yönetici Onayı) ile tamamlanır.
+3. **Stres Testleri Beklenen Çıktılar:**
+   - **TEST-1A (`CMP-101` tüketim `9 → 13`, `CMP-105` `7 → 10`):** Stok ömürleri `CMP-101 = 2,8 gün` (`36/13`), `CMP-105 = 2,1 gün` (`21/10`) olur; 2 günde yetişen tek kaynak `SUP-02` (hava kargo) öne çıkar.
+   - **TEST-1B (`SUP-02/CMP-101` kapasite `45 → 20`, `SUP-03` süre `4 → 7` gün):** `CMP-101` için `SUP-02` tek başına yetmez; sistem otomatik bölünmüş siparişe geçer.
+   - **TEST-1C (`auto_limit`: `50.000 → 30.000 $` veya jüri sorusu `40.000 $`):** `CMP-103/SUP-04` (`140 × 295 = 41.300 $`, risk `0,08`) satırı **Seviye 0 — Otonom (`S-00`)** durumundan anında **Seviye 1 — Yönetici Onayı (`S-03`)** durumuna geçer.
