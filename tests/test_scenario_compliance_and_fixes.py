@@ -307,11 +307,11 @@ def test_ux_audit_regressions_fixed():
     assert not any("sipariş ihtiyacı kalmadı" in m for m in shifts_zero)
     assert any("karşılanamıyor" in m for m in shifts_zero)
 
-    # 3) Başlangıç yüklemesinde: kriz özet şeridi görünür, otonom yürütülmeden yeşil "karara bağlandı" çıkmaz
+    # 3) Başlangıç yüklemesinde: kriz özet şeridi görünür (önerilen En Ekonomik: 1.077.000 $ ceza önlenir), otonom yürütülmeden yeşil "karara bağlandı" çıkmaz
     at = AppTest.from_file(APP_PATH, default_timeout=25)
     at.run()
     assert not at.exception
-    assert any("DIS-PORT-01" in info.value and "987.000 $" in info.value for info in at.info)
+    assert any("DIS-PORT-01" in info.value and "1.077.000 $" in info.value for info in at.info)
     assert not any("Tüm Seviye 0 otonom satırlar denetim izinde karara bağlandı." in s.value for s in at.success)
 
     # 4) +35 dk SLA ihlali/eskalasyonu aynı rerun'da AuditLog'a yansımalı; Saati Sıfırla gelecek kayıtları temizlemeli

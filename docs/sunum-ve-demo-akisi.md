@@ -23,16 +23,17 @@
 
 1. **Başlangıç Krizi (35 sn):**
    - Darboğaz tablosunda `CMP-105` (**3,0 gün**, KRİTİK) ve `CMP-101` (**4,0 gün**, KRİTİK) kırmızı görünür.
-   - 3 plan yan yana (`En Hızlı`, `En Ekonomik`, `Dengeli`) ve `350.000 $` bütçe tavanı nedeniyle yapılan kapsama takası açıklanır.
-   - Alt bölümde satır bazlı onay kuyruğu (`S-00` Otonom satırlar + `S-03`/`S-04` Yönetici satırları) ve 5 KPI gösterilir.
+   - 3 plan yan yana (`En Hızlı`, `En Ekonomik`, `Dengeli`) ve her kartta **14G tahmini toplam kayıp (`harcama + 14G ceza`)** gösterilir: **`En Ekonomik`** (`339.180 $ + 501.000 $ = 840.180 $`), `Dengeli` (`927.570 $`) ve `En Hızlı` (`931.620 $`) planlarından daha düşük toplam kayıpla otomatik **⭐ Önerilen** seçilir ve varsayılan açılır (müdahalesiz `1.578.000 $` cezanın `1.077.000 $` kısmı önlenir).
+   - Alt bölümde satır bazlı onay kuyruğu (`S-00` Otonom `CMP-102/SUP-04 = 17.813 $` + `S-03`/`S-04` Yönetici satırları) ve 5 KPI gösterilir.
 2. **TEST-1A — Tüketim +%40 (35 sn):**
-   - Tek tık buton: `CMP-101` ömrü `2,8 gün`, `CMP-105` `2,1 gün` olur.
-   - Hızlı hava kargo (`SUP-02`) kapasitesinin (`45/45` ve `40/40`) zaten tam doygunluğa ulaştığı, bu yüzden taşan ihtiyacın `SUP-03`/`SUP-06`'ya aktarıldığı (hava payı `CMP-101: %83 → %82`, `CMP-105: %52 → %51`) ve stok tükenme uyarısının öne çekildiği gösterilir.
+   - Tek tık buton: `CMP-101` ömrü `2,8 gün`, `CMP-105` `2,1 gün` olur; `En Ekonomik` **`1.253.485 $`** 14G tahmini toplam kayıpla (`337.100 $ + 916.385 $`) `Dengeli` (`1.308.250 $`) ve `En Hızlı` (`1.312.300 $`) önünde önerilen plan kalır.
+   - Varsayılan `En Ekonomik` planda `CMP-105` için hızlı hava kargo (`SUP-02`, `40/40`) tam doygunluğa ulaştığından artan ihtiyaç `SUP-06`'ya (`12 → 24` adet) kayar; `Dengeli` seçilirse hem `CMP-101` (`45/45`) hem `CMP-105` (`40/40`) hava doygunluğu ve öne çekilen stok tükenme uyarısı görünür.
 3. **TEST-1B — Kapasite & Rota Şoku (35 sn):**
    - Tek tık buton: `SUP-02/CMP-101` kapasitesi `20`'ye iner, `SUP-03` süresi `7` güne çıkar.
-   - Sistem çökmeden `CMP-101` siparişini birden fazla tedarikçiye böler (`split-order`).
+   - `En Ekonomik` **`797.190 $`** 14G tahmini toplam kayıpla (`341.190 $ + 456.000 $`) `Dengeli`/`En Hızlı` (`846.030 $`) önünde önerilir; `CMP-101` `SUP-06`'ya kayarken `CMP-105` 3 tedarikçiye (`SUP-04`, `SUP-02`, `SUP-06`) bölünür. *(İstenirse `Dengeli` seçilerek `CMP-101`'in doğrudan `SUP-02` [20] + `SUP-06` [52] split-order bölünmesi de gösterilebilir.)*
 4. **TEST-1C — Otonomi Eşiği Daraltma (40 sn):**
-   - Tek tık buton (`50.000 $ → 30.000 $`): Canlı `Dengeli (önerilen)` planında 2 otonom satırın (`CMP-101/SUP-03` = `19.320 $` ve `CMP-102/SUP-04` = `17.813 $`) toplamı `37.133 $ > 30.000 $` olduğundan `S-08` kuralıyla toplu otonom yürütme anında kilitlenir; Canlı Etki Paneli ve Onay Kuyruğunda her iki satır **🟢 Seviye 0 — Otonom** durumundan **🟡 Seviye 1 — Yönetici Onayı** durumuna geçer ve `Otonom Sipariş Payı` `%33,3 → %0,0` düşer.
+   - **Önce plan seçicisinden `Dengeli` planını seç** *(varsayılan `En Ekonomik` planında tek otonom satır `CMP-102/SUP-04 = 17.813 $ <= 30.000 $` olduğu için `S-08` kümülatif kilidi `Dengeli` planında net görünür)*; ardından tek tık **`TEST-1C` (`50.000 $ → 30.000 $`)** butonuna bas.
+   - Canlı `Dengeli` planında 2 otonom satırın (`CMP-101/SUP-03` = `19.320 $` ve `CMP-102/SUP-04` = `17.813 $`) toplamı `37.133 $ > 30.000 $` olduğundan `S-08` kuralıyla toplu otonom yürütme anında kilitlenir; Canlı Etki Paneli ve Onay Kuyruğunda her iki satır **🟢 Seviye 0 — Otonom** durumundan **🟡 Seviye 1 — Yönetici Onayı** durumuna geçer ve `Otonom Sipariş Payı` `%33,3 → %0,0` düşer.
 5. **İnsan-Döngüde Override, Plan Kapısı & Denetim İzi (35 sn):**
    - Önce gerekçe boş bırakılarak "Manuel Override" denenir → sistem kural gereği reddeder (`override_requires_reason: true`).
    - Ardından gerekçe girilerek onay/override uygulanır (kapalı döngü önizleme + atomik onay veya `PLAN_KAPISI` + satır onayları) → `AuditLog` tablosuna işlenir, `Kriz Karar Süresi` ve `Otonom Öneri Kabul Oranı` KPI'ları anlık güncellenir.
@@ -43,7 +44,7 @@
 
 - **Canlı Jüri Sorusu ("Otonomi eşiğini %20 düşürüp 50.000 → 40.000 $ yapın, birincil alternatifin teslim süresini +3 gün uzatın"):**
   - Kenar çubuğundan `JÜRİ: Otonomi 40.000 $ + SUP-02 +3 gün` butonuna basılır (veya `Otonom limit ($) = 40000` ve `SUP-02` teslim süresi `2 → 5 gün` yapılır).
-  - Canlı ekranda: (1) süresi uzayan `SUP-02`'nin gecikme cezası arttığı için `CMP-101` yükü `SUP-02`'den (`45 → 2` adet) `SUP-03`'e (`9 → 70` adet) kayar; (2) `CMP-101/SUP-03` (`19.320 $ → 115.700 $`) `S-03` ile **Otonom → Yönetici Onayı**'na yükselirken, `CMP-101/SUP-02` (`101.184 $ → 4.665 $`) **Yönetici → Otonom**'a iner; `CMP-103` ise 350.000 $ bütçe tavanında 7 güne kısıldığı için sipariş edilmez (tekil birim satır doğrulamasında `CMP-103/SUP-04 = 41.300 $` mal bedeli + nakliye payı `40.000 $` eşiğinde `S-03` ile Yönetici Onayı'na düşer).
+  - Canlı ekranda: varsayılan **`En Ekonomik`** planda 14G tahmini toplam kayıp `719.300 $` (`346.300 $ + 373.000 $`) ile önerilen plan olur ve `CMP-105` yükü `SUP-02`'den (`40 → 0`) `SUP-06`'ya (`12 → 52`) kayar; `Dengeli` plan seçildiğinde ise (1) süresi uzayan `SUP-02`'nin gecikme cezası arttığı için `CMP-101` yükü `SUP-02`'den (`45 → 2` adet) `SUP-03`'e (`9 → 70` adet) kayar; (2) `CMP-101/SUP-03` (`19.320 $ → 115.700 $`) `S-03` ile **Otonom → Yönetici Onayı**'na yükselirken, `CMP-101/SUP-02` (`101.184 $ → 4.665 $`) **Yönetici → Otonom**'a iner; `CMP-103` ise 350.000 $ bütçe tavanında 7 güne kısıldığı için sipariş edilmez (tekil birim satır doğrulamasında `CMP-103/SUP-04 = 41.300 $` mal bedeli + nakliye payı `40.000 $` eşiğinde `S-03` ile Yönetici Onayı'na düşer).
 - **"Acil Maliyet Sapması neden %18 hedefinin üstünde?"**
   - Deniz yolu kesintisinde hava/kara alternatifleri birim maliyette `%25–%80` daha pahalıdır; ancak önlenen günlük `45.000–60.000 $` stok tükenme cezası bu farkın katbekat üzerindedir. KPI bu takası şeffaf biçimde yöneticinin önüne koyar.
 - **"Neden doğrusal programlama (PuLP/OR-Tools) yerine ağırlıklı skorlama + açgözlü bölme seçtiniz?"**

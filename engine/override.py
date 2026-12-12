@@ -23,7 +23,7 @@ from .governance import (
     usd,
 )
 from .kpi import Kpi, compute_kpis
-from .plans import _resolve_profiles
+from .plans import _resolve_profiles, plan_display_name
 from .ybs_rules import resolve_ybs_rules
 
 _EPS = 1e-9
@@ -225,8 +225,10 @@ def rebuild_plan_from_lines(
 
     r_obj = resolve_ybs_rules(rules, state)
     total_budget = r_obj.total_budget
+    penalty_total = sum(x["penalty"] for x in comps)
     plan = {
         "name": plan_name,
+        "display_name": plan_display_name(plan_name),
         "weights": weights,
         "lines": clean_lines,
         "components": comps,
@@ -234,7 +236,8 @@ def rebuild_plan_from_lines(
         "goods": sum(goods.values()),
         "shipping": sum(ship.values()),
         "spend": spend,
-        "penalty_total": sum(x["penalty"] for x in comps),
+        "penalty_total": penalty_total,
+        "total_loss": spend + penalty_total,
         "pre_transit_stockout_total": round(sum(x["pre_transit_stockout_days"] for x in comps), 2),
         "risk": risk,
         "max_arrival": max((a["arrival"] for a in clean_lines), default=0),
