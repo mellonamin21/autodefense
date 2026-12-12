@@ -39,11 +39,22 @@ def decide(plan, rules):
         )
     if plan["critical_issue"]:
         plan2.append("Kritik bileşende 14 günlük hedefte tükenme veya karşılanamayan miktar")
-    if plan.get("budget_exceeded"):
-        plan2.append(f'Toplam acil bütçe tavanı ({rules["total_budget"]:,.0f} $) aşıldı')
+
+    over = plan.get("overrun_pct")
+    if over is None:
+        tb = rules["total_budget"]
+        over = 0.0 if plan["spend"] <= tb else (float("inf") if tb <= 0 else (plan["spend"] - tb) / tb * 100.0)
+
     plan1 = []
-    if plan.get("overrun_pct", 0) > rules["max_overrun_pct"]:
-        plan1.append(f'Bütçe aşımı %{plan["overrun_pct"]:.1f} > %{rules["max_overrun_pct"]}')
+    if over > rules["max_overrun_pct"] + 1e-9:
+        plan2.append(
+            f'Acil bütçe aşımı %{over:.1f} > %{rules["max_overrun_pct"]} '
+            f'(tavan {rules["total_budget"]:,.0f} $)'
+        )
+    elif over > 1e-9 or plan.get("budget_exceeded"):
+        plan1.append(
+            f'Acil bütçe aşımı %{over:.1f} (0 - %{rules["max_overrun_pct"]} bandı)'
+        )
 
     level = max([r["level"] for r in results] + [2 if plan2 else 0, 1 if plan1 else 0])
     reasons = list(plan2)

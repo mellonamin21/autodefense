@@ -16,25 +16,21 @@ APPROVE = "ONAY"
 OVERRIDE = "OVERRIDE"
 REVERT = "GERI_ALMA"
 
-# Yetki seviyesine göre izinli karar verici roller
+# Yetki seviyesine göre izinli karar verici roller (Karar 4)
 ALLOWED_ROLES: dict[Level, frozenset[str]] = {
     Level.AUTO: frozenset({"Sistem"}),
     Level.MANAGER: frozenset(
         {
             "Tedarik Yöneticisi",
             "Operasyon Yöneticisi",
-            "Tedarik / Operasyon Yöneticisi",
-            "Yönetici",
             "Kriz Masası",
             "Üst Komuta",
-            "Kriz Masası / Üst Komuta",
         }
     ),
     Level.CRISIS: frozenset(
         {
             "Kriz Masası",
             "Üst Komuta",
-            "Kriz Masası / Üst Komuta",
         }
     ),
 }
@@ -133,18 +129,19 @@ class AuditLog:
         target: str,
         detail: str = "",
         level: int | Level = Level.AUTO,
-        plan_level: int | Level = Level.AUTO,
+        auto_total: float | None = None,
+        auto_limit: float | None = None,
     ) -> AuditEntry:
-        """Yalnızca Plan Kapısı Seviye 0 ve satır Seviye 0 olan, daha önce işlenmemiş siparişleri yürütür."""
-        if int(plan_level) != int(Level.AUTO):
-            raise ValueError(
-                f"Plan Kapısı Seviye {int(plan_level)} olduğu için otonom yürütme kilitlidir; "
-                "önce plan düzeyi insan onayı gerekir."
-            )
+        """Yalnızca Seviye 0 ve plandaki otonom satır toplamı otonom limiti aşmıyorsa yürütür."""
         if int(level) != int(Level.AUTO):
             raise ValueError(
                 f"{target} için yetki seviyesi Seviye {int(level)}; "
                 "Seviye 1 ve Seviye 2 siparişler otonom yürütülemez, insan onayı zorunludur."
+            )
+        if auto_total is not None and auto_limit is not None and float(auto_total) > float(auto_limit) + 1e-9:
+            raise ValueError(
+                f"Plandaki otonom satırların toplamı ({auto_total:,.0f} $) otonom limiti "
+                f"({auto_limit:,.0f} $) aşıyor; insan onayı zorunludur."
             )
         last = self._last_decision_event(target)
         if last is not None:

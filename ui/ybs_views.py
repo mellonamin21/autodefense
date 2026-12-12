@@ -343,18 +343,19 @@ def render_ybs_dashboard(
     # 5. İnsan-Döngüde Onay, Gerekçeli Override ve 30 dk Otonom Geri Alma
     st.markdown("**İnsan-Döngüde Onay, Gerekçeli Override ve Denetim İzi**")
     st.caption(
-        "Güvenlik kuralı: Yalnızca **Plan Kapısı Seviye 0** ve **satır Seviye 0** iken otonom "
-        "yürütme yapılabilir; Seviye 1/2 siparişlerde veya kilitli plan kapısında insan onayı zorunludur."
+        f"Güvenlik kuralı: Yalnızca **Seviye 0** satırlar ve bu satırların toplamı otonom limiti "
+        f"({usd(gov['auto_lines_total'])} / {usd(r.auto_limit)}) aşmıyorsa otonom yürütülebilir; "
+        f"aksi hâlde insan onayı zorunludur."
     )
 
     auto_lines = gov["queue"][Level.AUTO]
-    if gov["plan_level"] != Level.AUTO:
+    if auto_lines and not gov["auto_total_allowed"]:
         st.warning(
-            f"Plan Kapısı **{gov['plan_label']}** olduğu için Seviye 0 satırların otonom yürütülmesi "
-            "kilitlidir; önce plan düzeyi insan onayı gerekir."
+            f"Plandaki Seviye 0 otonom satırların toplamı ({usd(gov['auto_lines_total'])}) "
+            f"otonom limiti ({usd(r.auto_limit)}) aştığı için otonom yürütme kilitlidir; insan onayı gerekir."
         )
     elif auto_lines and st.button(
-        f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(auto_lines)} satır)",
+        f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(auto_lines)} satır · {usd(gov['auto_lines_total'])})",
         key="ybs_batch_auto",
     ):
         for item in auto_lines:
@@ -362,7 +363,8 @@ def render_ybs_dashboard(
                 item["key"],
                 f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
                 level=item["level"],
-                plan_level=gov["plan_level"],
+                auto_total=gov["auto_lines_total"],
+                auto_limit=r.auto_limit,
             )
         st.success(f"{len(auto_lines)} otonom sipariş denetim izine işlendi.")
         st.rerun()
@@ -392,7 +394,13 @@ def render_ybs_dashboard(
         line_lvl = next((x["level"] for x in gov["lines"] if x["key"] == target), gov["plan_level"])
         try:
             if action.startswith("Otonom Yürüt"):
-                log.auto_execute(target, detail, level=line_lvl, plan_level=gov["plan_level"])
+                log.auto_execute(
+                    target,
+                    detail,
+                    level=line_lvl,
+                    auto_total=gov["auto_lines_total"],
+                    auto_limit=r.auto_limit,
+                )
             elif action.startswith("Yönetici"):
                 log.approve(target, actor, line_lvl, detail)
             elif action.startswith("Manuel Override"):

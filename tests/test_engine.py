@@ -85,8 +85,8 @@ def test_unconstrained_14d_metrics_and_economic_tradeoff():
     # Kısıtlanmamış 14 günlük açık ve ceza sıfır gizlenmez
     assert bal["unmet_total"] == 262
     assert bal["penalty_total"] == 591000
-    assert econ["unmet_total"] == 216
-    assert econ["penalty_total"] == 373000
+    assert econ["unmet_total"] == 244
+    assert econ["penalty_total"] == 501000
 
 
 def test_pre_transit_stockout_gap_detected():

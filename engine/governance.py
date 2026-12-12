@@ -299,6 +299,8 @@ def evaluate_plan_governance(
         plan_reasons = [f"P-00: toplam {usd(spend)} bütçe içinde, kritik tükenme yok"]
 
     effective = max((plan_level, *(item["level"] for item in evaluated_lines)))
+    auto_lines_total = sum(item["amount"] for item in queue[Level.AUTO])
+    auto_total_allowed = auto_lines_total <= r.auto_limit + _EPS
 
     return {
         "plan_level": plan_level,
@@ -311,6 +313,8 @@ def evaluate_plan_governance(
         "budget_overrun_pct": over,
         "critical_stockout_ids": critical_stockout_ids,
         "trimmed_critical_ids": trimmed_critical_ids,
+        "auto_lines_total": auto_lines_total,
+        "auto_total_allowed": auto_total_allowed,
         "lines": evaluated_lines,
         "queue": queue,
     }

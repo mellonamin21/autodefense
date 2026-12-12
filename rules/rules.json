@@ -22,9 +22,9 @@
       "use_penalty": true
     },
     "En Ekonomik": {
-      "cost": 0.80,
-      "time": 0.05,
-      "risk": 0.15,
+      "cost": 0.70,
+      "time": 0.10,
+      "risk": 0.20,
       "use_penalty": false
     },
     "Dengeli (önerilen)": {

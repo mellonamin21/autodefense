@@ -276,12 +276,12 @@ def test_audit_override_revert_ve_metrikler(rules):
 
     # Gerekçesiz override reddedilir
     with pytest.raises(ValueError, match="gerekçe"):
-        log.override("CMP-101/SUP-06", "Yönetici", Level.MANAGER, "SUP-03 seçildi", "  ")
+        log.override("CMP-101/SUP-06", "Tedarik Yöneticisi", Level.MANAGER, "SUP-03 seçildi", "  ")
 
     now[0] += timedelta(minutes=4)
-    log.approve("CMP-105/SUP-02", "Yönetici", Level.MANAGER, "Onaylandı")
+    log.approve("CMP-105/SUP-02", "Tedarik Yöneticisi", Level.MANAGER, "Onaylandı")
     now[0] += timedelta(minutes=3)
-    log.override("CMP-101/SUP-06", "Yönetici", Level.MANAGER, "SUP-03 seçildi", "Rota riski azaltıldı")
+    log.override("CMP-101/SUP-06", "Tedarik Yöneticisi", Level.MANAGER, "SUP-03 seçildi", "Rota riski azaltıldı")
 
     assert log.decision_minutes() == pytest.approx(12.0)
     assert log.accuracy_pct() == pytest.approx(2 / 3 * 100.0)
@@ -289,16 +289,16 @@ def test_audit_override_revert_ve_metrikler(rules):
 
     # 30 dk içinde geri alma çalışır, ikinci kez geri alma engellenir
     now[0] += timedelta(minutes=10)
-    rev = log.revert_auto("CMP-103/SUP-04", "Yönetici", "Fiyat revizyonu")
+    rev = log.revert_auto("CMP-103/SUP-04", "Tedarik Yöneticisi", "Fiyat revizyonu")
     assert rev.action == REVERT
     with pytest.raises(ValueError, match="zaten geri alındı"):
-        log.revert_auto("CMP-103/SUP-04", "Yönetici", "İkinci deneme")
+        log.revert_auto("CMP-103/SUP-04", "Tedarik Yöneticisi", "İkinci deneme")
 
     # 30 dk penceresi geçince reddedilir
     log.auto_execute("CMP-104/SUP-04")
     now[0] += timedelta(minutes=31)
     with pytest.raises(ValueError, match="penceresi doldu"):
-        log.revert_auto("CMP-104/SUP-04", "Yönetici", "Geç kaldı")
+        log.revert_auto("CMP-104/SUP-04", "Tedarik Yöneticisi", "Geç kaldı")
 
     assert "Zaman (UTC)" in log.to_csv()
     assert len(log.to_records()) == len(log.entries)
@@ -400,12 +400,12 @@ def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
     assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(2 / 3 * 100.0)
     assert kpis["Kritik Stok Tükenme Oranı"].ok is False
 
-    # En Ekonomik planda (DISRUPTED filtrelendikten sonra) yalnızca CMP-102 14G stoksuz (%33.3)
-    # ve CMP-102/SUP-04 (29.562 $) 50.000 $'da Otonom, 25.000 $ eşiğinde Yönetici Onayı'na geçer
+    # En Ekonomik planda (Karar 3: 0.70/0.10/0.20 + DISRUPTED filtresi) CMP-101 ve CMP-102 14G stoksuz;
+    # CMP-102/SUP-04 (17.813 $) 50.000 $'da Otonom, 15.000 $ eşiğinde Yönetici Onayı'na geçer
     econ = plans["En Ekonomik"]
     gov_base = evaluate_plan_governance(econ, state, rules)
-    assert gov_base["critical_stockout_ids"] == ["CMP-102"]
-    gov_tight = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 25000})
+    assert gov_base["critical_stockout_ids"] == ["CMP-101", "CMP-102"]
+    gov_tight = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 15000})
     lvl_base = {x["key"]: x["level"] for x in gov_base["lines"]}
     lvl_tight = {x["key"]: x["level"] for x in gov_tight["lines"]}
     assert lvl_base["CMP-102/SUP-04"] == Level.AUTO
