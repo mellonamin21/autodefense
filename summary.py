@@ -13,9 +13,14 @@ def show(title, s, rules):
     print("==", title)
     for p in build_all_plans(s, rules, False):
         a = p["authority"]
-        print(f'{p["name"]:20} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
+        disp = p.get("display_name", p["name"])
+        rec_tag = " [ONERILEN]" if p.get("is_recommended") else ""
+        print(f'{disp + rec_tag:22} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
+              f'toplam_kayip={p["total_loss"]:>10,.0f} '
               f'varis={p["max_arrival"]:>2} risk={p["risk"]:.2f} unmet={p["unmet_total"]:>3} '
               f'plan_seviye={a["level"]} otonom_izin={a["auto_total_allowed"]}')
+        if p.get("is_recommended") and p.get("recommendation_reason"):
+            print("    oneri:", p["recommendation_reason"])
         print("    siparisler:", [(f"{o.get('supplier')}/{str(o.get('component', ''))[-3:]}", round(float(o.get("spend") or 0)), o.get("level")) for o in a.get("orders", [])])
         if p["reductions"]:
             print("    kisinti:", p["reductions"])

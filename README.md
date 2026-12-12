@@ -38,8 +38,9 @@ Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
 ### Skorlama ve Tahsis Mantığı (HSD)
 1. **Stok Ömrü (`R-06`):** `stok / günlük tüketim` (`<= 5 gün` KRİTİK, `< 8 gün` UYARI, `>= 8 gün` NORMAL).
 2. **Etkin Maliyet:** Geç gelen tedarikçiler için `birim maliyet + max(0, varış - stok_ömrü) × günlük_ceza / ihtiyaç` (`En Ekonomik` profilinde saf birim maliyet).
-3. **Çok Kriterli Skor (düşük iyi):** `w_maliyet × norm(maliyet) + w_süre × norm(süre) + w_risk × norm(risk)` — 3 profil: `En Hızlı`, `En Ekonomik`, `Dengeli (önerilen)`.
+3. **Çok Kriterli Skor (düşük iyi):** `w_maliyet × norm(maliyet) + w_süre × norm(süre) + w_risk × norm(risk)` — 3 profil: `En Hızlı`, `En Ekonomik`, `Dengeli` (profil anahtarı `Dengeli (önerilen)` geriye dönük uyumluluk için korunur).
 4. **Bölünmüş Sipariş & Bütçe Tavanı:** Kapasite dolunca sıradaki tedarikçiye bölünür; toplam harcama `350.000 $` bütçe tavanını aşarsa önce düşük kritiklik ve düşük günlük cezalı bileşenin kapsama günü kısılır. Sabit nakliye tedarikçi başına bir kez sayılır.
+5. **14G Tahmini Toplam Kayıp ve Dinamik Öneri:** Her plan için 14 günlük model tahmini `toplam kayıp = bütçe içi harcama + 14G tükenme cezası` hesaplanır. Bütçe içinde kalan planlar öncelikli olmak üzere en düşük toplam kayıplı plan (eşitlikte en düşük rota riski) otomatik önerilir ve varsayılan seçili gelir; orijinal senaryoda **`En Ekonomik`** (`339.180 $ + 501.000 $ = 840.180 $`), `Dengeli` (`927.570 $`) ve `En Hızlı` (`931.620 $`) planlarının önünde önerilir. *(Not: `engine/tradeoff.py` içindeki eylemsizlik net faydası, toplam kayıptan farklı olarak baz mal bedelini düşerek ek acil maliyet üzerinden hesaplanır.)*
 
 ### İki Katmanlı Yetki, Kümülatif Korumalar, KPI ve Denetim İzi (YBS)
 - **Seviye 0 (Otonom):** Satır tutarı `<= 50.000 $` ve `route_disruption_risk <= 0.25`, kritik tükenme yok (`S-00`) ve plan genelindeki otonom satır toplamı `<= 50.000 $` (`S-08`). 30 dakika içinde gerekçeli geri alınabilir (`revert_auto`).

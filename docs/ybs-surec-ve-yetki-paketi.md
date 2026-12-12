@@ -107,9 +107,13 @@ Yetki iki katmanda (artı kümülatif koruma katmanında) değerlendirilir:
 | `CMP-103` | Zırhlı Konnektör ve Kablo Demeti | `HIGH` | 140 | 20 | **7,0 gün** | UYARI (`< 8`) | **140 adet** | `210 $` (`SUP-05`) | `18.000 $` |
 | `CMP-104` | Termal Soğutma Bloğu | `MEDIUM` | 96 | 8 | **12,0 gün** | NORMAL (`>= 8`) | **16 adet** | `460 $` (`SUP-04`) | `9.500 $` |
 
-### 4.2 Kritik Sipariş ve Stres Testi Doğrulamaları
+### 4.2 Kritik Sipariş, 14G Tahmini Toplam Kayıp ve Stres Testi Doğrulamaları
 
-1. **Bütçe Darboğazı (`350.000 $`):** 5 bileşenin tamamını 14 güne çıkarmak aktif tedarikçilerle `492.710 $` (`En Ekonomik`), `532.060 $` (`Dengeli`) ve `538.810 $` (`En Hızlı`) tutar. Bütçe kısıtı nedeniyle önce düşük kritiklikli (`MEDIUM`, `HIGH`), gerekirse `CRITICAL` bileşenlerin kapsama günü düşürülür (`P-04`).
+1. **Bütçe Darboğazı (`350.000 $`) ve 14G Tahmini Toplam Kayıp (`harcama + 14G ceza`):** 5 bileşenin tamamını 14 güne çıkarmak aktif tedarikçilerle `492.710 $` (`En Ekonomik`), `532.060 $` (`Dengeli`) ve `538.810 $` (`En Hızlı`) tutar. `350.000 $` bütçe tavanı altında kapsama kısma (`P-04`) sonrası oluşan 14 günlük model tahmini toplam kayıplar:
+   - **`En Ekonomik` (⭐ Önerilen):** `339.180 $` harcama + `501.000 $` 14G ceza = **`840.180 $`** (açık `244` adet, risk `0,16`)
+   - **`Dengeli`:** `336.570 $` harcama + `591.000 $` 14G ceza = **`927.570 $`** (açık `262` adet, risk `0,13`)
+   - **`En Hızlı`:** `340.620 $` harcama + `591.000 $` 14G ceza = **`931.620 $`** (açık `262` adet, risk `0,14`)
+   - Öneri kuralı bütçe içinde kalan planları önceliklendirir; en düşük 14G tahmini toplam kayıplı (eşitlikte en düşük rota riskli) plan otomatik önerilir. *(Not: `engine/tradeoff.py` eylemsizlik net faydası, toplam kayıptan farklı olarak baz mal bedelini düşerek ek acil maliyet üzerinden hesaplanır.)*
 2. **Bölünmüş Sipariş (Split-Order) Örneği:**
    - `CMP-101` (90 adet, 4 gün ömür): `SUP-02` (2 gün, kapasite 45, `2.150 $`) + `SUP-03` (4 gün, kapasite 70, `1.580 $`) bölünmesi gerekir.
    - `CMP-105` (77 adet, 3 gün ömür): 3 günden önce yetişen tek tedarikçi `SUP-02` (2 gün, kapasite 40); kalan miktar `SUP-04` (3 gün, kapasite 25) / `SUP-06` (5 gün, kapasite 70, risk `0,31` → `S-04` ile her zaman Yönetici Onayı) ile tamamlanır.

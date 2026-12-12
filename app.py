@@ -1,5 +1,3 @@
-import csv
-import io
 import sys
 from pathlib import Path
 
@@ -25,7 +23,7 @@ from engine.loader import (
     load_state,
 )
 from engine.override import PlanSession
-from engine.plans import _resolve_profiles, build_all_plans
+from engine.plans import _resolve_profiles, build_all_plans, plan_display_name, plan_report_csv
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
@@ -62,6 +60,7 @@ def reset_all(
     clear_audit: bool = False,
     target_rules: dict | None = None,
     target_delay: int | None = None,
+    clear_plan_selection: bool = False,
 ):
     for k in list(st.session_state.keys()):
         if k.startswith(RESET_PREFIXES) or k in (
@@ -79,6 +78,13 @@ def reset_all(
         _sync_rule_widgets(target_rules, target_delay)
     if clear_audit and "ybs_audit_log" in st.session_state:
         del st.session_state["ybs_audit_log"]
+    if clear_plan_selection:
+        for k in ("selected_plan_name", "plan_selection_manual", "plan_selection_auto_value"):
+            st.session_state.pop(k, None)
+
+
+def _mark_manual_plan_selection() -> None:
+    st.session_state["plan_selection_manual"] = True
 
 
 def on_dataset_change():
@@ -86,7 +92,7 @@ def on_dataset_change():
     new_base = load_state(SYNTHETIC_DATA_PATH if is_syn else ORIGINAL_DATA_PATH)
     new_rules = load_rules(new_base)
     new_delay = int(new_base.get("disruption_event", {}).get("expected_delay_days", 12))
-    reset_all(clear_audit=True, target_rules=new_rules, target_delay=new_delay)
+    reset_all(clear_audit=True, target_rules=new_rules, target_delay=new_delay, clear_plan_selection=True)
 
 
 def apply_preset(name, target_rules: dict, target_delay: int):
@@ -136,46 +142,6 @@ def w_number(label, lo, hi, default, key, **kw):
     if key in st.session_state:
         return st.number_input(label, lo, hi, key=key, **kw)
     return st.number_input(label, lo, hi, default, key=key, **kw)
-
-
-def plan_report_csv(plan: dict, notice: str | None = None) -> str:
-    buf = io.StringIO()
-    if notice:
-        buf.write(f"# {notice}\n")
-    fieldnames = [
-        "Bileşen",
-        "Kritiklik",
-        "Hedef (gün)",
-        "Bütçe kapsaması (gün)",
-        "14G ihtiyaç",
-        "Kısıtlı ihtiyaç",
-        "Sipariş edilen",
-        "14G karşılanamayan",
-        "14G tükenme (gün)",
-        "Teslimat tükenmesi (gün)",
-        "Sevkiyat öncesi boşluk (gün)",
-        "14G ceza ($)",
-    ]
-    writer = csv.DictWriter(buf, fieldnames=fieldnames)
-    writer.writeheader()
-    for c in plan.get("components", []):
-        writer.writerow(
-            {
-                "Bileşen": c["id"],
-                "Kritiklik": c["criticality"],
-                "Hedef (gün)": c.get("target_days", 14),
-                "Bütçe kapsaması (gün)": c["coverage"],
-                "14G ihtiyaç": c.get("need_14d", c["need"]),
-                "Kısıtlı ihtiyaç": c["need"],
-                "Sipariş edilen": c.get("allocated", 0),
-                "14G karşılanamayan": c["unmet"],
-                "14G tükenme (gün)": c["stockout_days"],
-                "Teslimat tükenmesi (gün)": c.get("coverage_stockout_days", 0.0),
-                "Sevkiyat öncesi boşluk (gün)": c.get("pre_transit_stockout_days", 0.0),
-                "14G ceza ($)": round(c["penalty"], 2),
-            }
-        )
-    return buf.getvalue()
 
 
 st.set_page_config(page_title="AUTODEFENSE - Senaryo 1", layout="wide")
@@ -509,9 +475,21 @@ st.subheader("Plan karşılaştırması (14 günlük kısıtlanmamış hedefe g�
 cols = st.columns(len(plans))
 for col, p in zip(cols, plans):
     a = p["authority"]
+    disp = p.get("display_name", plan_display_name(p["name"]))
+    title = f"### ⭐ {disp} (Önerilen)" if p.get("is_recommended") else f"### {disp}"
     with col:
-        st.markdown(f"### {p['name']}")
+        st.markdown(title)
         st.markdown(f"**{ICON[a['level']]} {a['label']}**")
+        st.metric(
+            "14G tahmini toplam kayıp ($)",
+            f"{p['total_loss']:,.0f}",
+            help=(
+                "14 günlük model tahmini: bütçe içi harcama + 14G tükenme cezası. "
+                "Eylemsizlik analizindeki net fayda baz mal bedelini düşerek hesaplanır."
+            ),
+        )
+        if p.get("is_recommended") and p.get("recommendation_reason"):
+            st.success(p["recommendation_reason"])
         st.metric("Bütçe içi harcama ($)", f"{p['spend']:,.0f}")
         st.caption(
             f"14G tam maliyet: **{p['unconstrained_spend']:,.0f} $** · "
@@ -523,9 +501,11 @@ for col, p in zip(cols, plans):
         st.metric("14G karşılanamayan (adet)", p["unmet_total"])
 
 plan_by_name = {pl["name"]: pl for pl in plans}
+rec_plan = next((pl for pl in plans if pl.get("is_recommended")), plans[0])
 econ_p = plan_by_name.get("En Ekonomik")
 bal_p = plan_by_name.get("Dengeli (önerilen)")
 if econ_p and bal_p:
+    rec_disp = rec_plan.get("display_name", plan_display_name(rec_plan["name"]))
     if (
         econ_p["unconstrained_spend"] < bal_p["unconstrained_spend"]
         and econ_p["penalty_total"] <= bal_p["penalty_total"]
@@ -534,18 +514,63 @@ if econ_p and bal_p:
         st.caption(
             f"Not: 'En Ekonomik' plan 14G tam maliyette daha ucuz olduğu için "
             f"({econ_p['unconstrained_spend']:,.0f} $ vs {bal_p['unconstrained_spend']:,.0f} $) "
-            f"aynı bütçe tavanında daha fazla gün/adet kapsar; bu senaryoda 14G cezası "
-            f"({econ_p['penalty_total']:,.0f} $ vs {bal_p['penalty_total']:,.0f} $) daha düşüktür."
+            f"aynı bütçe tavanında daha fazla gün/adet kapsar; bu senaryoda 14G tahmini toplam kaybı "
+            f"({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) daha düşüktür."
         )
     elif econ_p["penalty_total"] > bal_p["penalty_total"] or econ_p["unmet_total"] > bal_p["unmet_total"]:
-        st.caption(
-            f"Not: Bu senaryoda 'En Ekonomik' plan sıralamada gecikme cezasını hariç tuttuğu için "
-            f"14G cezası ({econ_p['penalty_total']:,.0f} $) 'Dengeli' plandan ({bal_p['penalty_total']:,.0f} $) "
-            f"yüksek çıkmaktadır; hız/ceza takası için 'Dengeli' planı inceleyin."
-        )
+        if rec_plan["name"] == "En Ekonomik":
+            st.caption(
+                f"Not: Bu senaryoda 'En Ekonomik' planın 14G cezası ({econ_p['penalty_total']:,.0f} $) "
+                f"'Dengeli' plandan ({bal_p['penalty_total']:,.0f} $) yüksek olsa da daha düşük tedarik harcaması "
+                f"sayesinde 14G tahmini toplam kaybı ({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) "
+                f"daha düşüktür ve önerilen plandır."
+            )
+        else:
+            st.caption(
+                f"Not: Bu senaryoda 'En Ekonomik' plan sıralamada gecikme cezasını hariç tuttuğu için "
+                f"14G cezası ({econ_p['penalty_total']:,.0f} $) ve 14G tahmini toplam kaybı "
+                f"({econ_p['total_loss']:,.0f} $) daha yüksek çıkmaktadır; bu nedenle '{rec_disp}' planı "
+                f"({rec_plan['total_loss']:,.0f} $) önerilmektedir."
+            )
 
 names = [p["name"] for p in plans]
-choice = st.selectbox("Ayrıntısı görülecek plan", names, index=names.index("Dengeli (önerilen)"))
+recommended_name = rec_plan["name"]
+has_active_work = bool(
+    st.session_state.get("ds_approved_keys")
+    or (
+        "ds_session" in st.session_state
+        and getattr(st.session_state["ds_session"], "history", None)
+    )
+    or (
+        "ybs_audit_log" in st.session_state
+        and len(getattr(st.session_state["ybs_audit_log"], "entries", [])) > 1
+    )
+)
+if (
+    "selected_plan_name" not in st.session_state
+    or st.session_state["selected_plan_name"] not in names
+):
+    st.session_state["selected_plan_name"] = recommended_name
+    st.session_state["plan_selection_manual"] = False
+    st.session_state["plan_selection_auto_value"] = recommended_name
+else:
+    if st.session_state["selected_plan_name"] != st.session_state.get("plan_selection_auto_value"):
+        st.session_state["plan_selection_manual"] = True
+    if not st.session_state.get("plan_selection_manual", False) and not has_active_work:
+        st.session_state["selected_plan_name"] = recommended_name
+        st.session_state["plan_selection_auto_value"] = recommended_name
+
+choice = st.selectbox(
+    "Ayrıntısı görülecek plan",
+    names,
+    key="selected_plan_name",
+    on_change=_mark_manual_plan_selection,
+    format_func=lambda n: (
+        f"⭐ {plan_by_name[n].get('display_name', plan_display_name(n))} (Önerilen)"
+        if plan_by_name[n].get("is_recommended")
+        else plan_by_name[n].get("display_name", plan_display_name(n))
+    ),
+)
 engine_plan = plans[names.index(choice)]
 
 # Kapalı döngü override / kısmi yeniden planlama oturumunu tüm panellerde tek kaynak olarak yönet
@@ -614,7 +639,8 @@ if session.history:
             del st.session_state["ds_workflow"]
         st.rerun()
 
-st.subheader(f"{choice} — karar ve gerekçe")
+active_disp = p.get("display_name", plan_display_name(choice))
+st.subheader(f"{active_disp} — karar ve gerekçe")
 msg = f'{ICON[int(cur_gov["plan_level"])]} **{cur_gov["plan_label"]}** | Onay mercii: {cur_gov["plan_owner"]} (SLA ≤ {cur_gov["plan_sla_min"]} dk)'
 (st.success if cur_gov["plan_level"] == 0 else st.warning if cur_gov["plan_level"] == 1 else st.error)(msg)
 for r_txt in cur_gov["plan_reasons"]:
@@ -699,8 +725,10 @@ cost_note = (
     if active_use_penalty
     else "gecikme cezası hariç saf birim maliyettir"
 )
+active_total_loss = float(p.get("total_loss", float(p["spend"]) + float(p["penalty_total"])))
 st.caption(
     f'Harcama = mal bedeli {p["goods"]:,.0f} $ + sabit nakliye {p["shipping"]:,.0f} $ (tedarikçi başına bir kez). '
+    f'14G tahmini toplam kayıp = harcama ({p["spend"]:,.0f} $) + 14G ceza ({p["penalty_total"]:,.0f} $) = {active_total_loss:,.0f} $. '
     f'Skor = {p["weights"][0]}×maliyet + {p["weights"][1]}×süre + {p["weights"][2]}×risk '
     f'(maliyet, {cost_note}).'
 )

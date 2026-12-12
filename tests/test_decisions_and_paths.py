@@ -51,9 +51,10 @@ def test_decision_2_auto_total_rule_engine_and_ui():
             auto_limit=30000,
         )
 
-    # UI: başlangıçta toplu otonom butonu görünür, TEST-1C'de kilitlenir
+    # UI: Dengeli planda başlangıçta toplu otonom butonu görünür, TEST-1C'de kilitlenir
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
+    at.selectbox(key="selected_plan_name").set_value("Dengeli (önerilen)").run()
     assert any(b.key == "ybs_batch_auto" for b in at.button), "Toplam <= 50k $ iken toplu otonom butonu görünmeli"
     at.sidebar.button[2].click().run()  # TEST-1C: 30.000 $
     assert not any(b.key == "ybs_batch_auto" for b in at.button), "Toplam > 30k $ iken toplu otonom butonu kilitlenmeli"

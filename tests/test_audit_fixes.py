@@ -49,6 +49,7 @@ def test_02_auto_lines_total_gt_auto_limit_blocks_autonomous_execution():
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     assert not at.exception
+    at.selectbox(key="selected_plan_name").set_value("Dengeli (önerilen)").run()
     assert any(b.key == "ybs_batch_auto" for b in at.button)
     at.sidebar.button[2].click().run()  # TEST-1C: 30.000 $
     assert not any(b.key == "ybs_batch_auto" for b in at.button)
