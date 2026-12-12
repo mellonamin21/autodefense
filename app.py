@@ -132,6 +132,32 @@ def clear_preset(target_rules: dict, target_delay: int):
     reset_all(target_rules=target_rules, target_delay=target_delay)
 
 
+def _sync_auto_le_manager_limit(default_mgr_limit: int) -> None:
+    mgr_limit = int(st.session_state.get("rule_manager_limit", default_mgr_limit))
+    auto_limit = int(st.session_state.get("rule_auto_limit", 0))
+    if auto_limit > mgr_limit:
+        st.session_state["rule_auto_limit"] = mgr_limit
+        st.session_state["rule_clamp_notice"] = (
+            f"Otonom limit yönetici limitini ({usd(mgr_limit)}) aşamaz; "
+            f"otonom limit {usd(mgr_limit)} değerine indirildi."
+        )
+    else:
+        st.session_state.pop("rule_clamp_notice", None)
+
+
+def _sync_auto_le_manager_risk(default_mgr_risk: float) -> None:
+    mgr_risk = float(st.session_state.get("rule_max_risk_manager", default_mgr_risk))
+    auto_risk = float(st.session_state.get("rule_max_risk_auto", 0.0))
+    if auto_risk > mgr_risk + 1e-9:
+        st.session_state["rule_max_risk_auto"] = mgr_risk
+        st.session_state["rule_clamp_notice"] = (
+            f"Otonom risk eşiği yönetici risk eşiğini ({mgr_risk:.2f}) aşamaz; "
+            f"otonom risk eşiği {mgr_risk:.2f} değerine indirildi."
+        )
+    else:
+        st.session_state.pop("rule_clamp_notice", None)
+
+
 def w_slider(label, lo, hi, default, key, **kw):
     if key in st.session_state:
         return st.slider(label, lo, hi, key=key, **kw)
@@ -222,20 +248,47 @@ if st.session_state.get("active_scenario_changes"):
 sb.header("What-If parametreleri (Canlı Jüri Q&A)")
 include_transit = sb.checkbox("Yoldaki sevkiyatı hesaba kat (varış ≤ hedef gün)", value=False, key="include_transit")
 cur_delay_default = int(state.get("disruption_event", {}).get("expected_delay_days", 12))
-delay_days = w_slider(
-    "Liman kesinti gecikmesi (gün)",
-    0,
-    30,
-    cur_delay_default,
-    "delay_days",
-    disabled=not include_transit,
-    help="Yalnızca 'Yoldaki sevkiyatı hesaba kat' seçiliyken planlara yansır.",
-)
+with sb:
+    delay_days = w_slider(
+        "Liman kesinti gecikmesi (gün)",
+        0,
+        30,
+        cur_delay_default,
+        "delay_days",
+        disabled=not include_transit,
+        help="Yalnızca 'Yoldaki sevkiyatı hesaba kat' seçiliyken planlara yansır.",
+    )
 state.setdefault("disruption_event", {})["expected_delay_days"] = delay_days
 for c in state["components"]:
     t = c.get("in_transit_delayed")
     if t:
         t["revised_eta_days"] = int(t["original_eta_days"]) + delay_days
+if not include_transit:
+    sb.caption(
+        "Kaydırıcı şu an kapalı: etkinleştirmek için yukarıdaki "
+        "'Yoldaki sevkiyatı hesaba kat (varış ≤ hedef gün)' kutusunu işaretleyin."
+    )
+else:
+    transit_comps = [c for c in state["components"] if c.get("in_transit_delayed")]
+    within_horizon = [
+        c
+        for c in transit_comps
+        if int(c["in_transit_delayed"]["revised_eta_days"]) <= int(c["target_coverage_days"])
+    ]
+    if not transit_comps:
+        sb.info("Bu senaryoda yoldaki gecikmeli sevkiyat bulunmadığı için gecikme süresi sonucu değiştirmiyor.")
+    elif not within_horizon:
+        min_eta = min(int(c["in_transit_delayed"]["revised_eta_days"]) for c in transit_comps)
+        max_target = max(int(c["target_coverage_days"]) for c in transit_comps)
+        sb.info(
+            f"Bu gecikme ({delay_days} gün) sonucu değiştirmiyor: yoldaki tüm sevkiyatların varışı "
+            f"(en erken {min_eta}. gün) hedef günü ({max_target} gün) aşıyor."
+        )
+    else:
+        sb.caption(
+            f"Yoldaki {len(transit_comps)} sevkiyattan {len(within_horizon)} tanesi hedef gün içinde "
+            f"varıyor ve plan hesabına dahil ediliyor."
+        )
 
 # Kayıtlı bileşen / tedarikçi düzenlemelerini uygula
 comp_edits: dict[str, dict] = st.session_state.setdefault("comp_edits", {})
@@ -378,18 +431,50 @@ state.setdefault("disruption_event", {})["affected_supplier_ids"] = sorted(
 
 max_budget_hi = max(2_000_000, int(rules["total_budget"] * 2))
 with sb.expander("Yetki kuralları (YBS)", expanded=True):
+    default_mgr_limit = int(rules["manager_limit"])
+    default_mgr_risk = float(rules["max_risk_manager"])
     rules["auto_limit"] = w_number(
-        "Otonom limit ($)", 0, 1_000_000, int(rules["auto_limit"]), "rule_auto_limit", step=5000
+        "Otonom limit ($)",
+        0,
+        1_000_000,
+        int(rules["auto_limit"]),
+        "rule_auto_limit",
+        step=5000,
+        on_change=_sync_auto_le_manager_limit,
+        args=(default_mgr_limit,),
     )
     rules["manager_limit"] = w_number(
-        "Yönetici limiti ($)", 0, 2_000_000, int(rules["manager_limit"]), "rule_manager_limit", step=10000
+        "Yönetici limiti ($)",
+        0,
+        2_000_000,
+        default_mgr_limit,
+        "rule_manager_limit",
+        step=10000,
+        on_change=_sync_auto_le_manager_limit,
+        args=(default_mgr_limit,),
     )
     rules["max_risk_auto"] = w_slider(
-        "Otonom risk eşiği", 0.0, 1.0, float(rules["max_risk_auto"]), "rule_max_risk_auto", step=0.01
+        "Otonom risk eşiği",
+        0.0,
+        1.0,
+        float(rules["max_risk_auto"]),
+        "rule_max_risk_auto",
+        step=0.01,
+        on_change=_sync_auto_le_manager_risk,
+        args=(default_mgr_risk,),
     )
     rules["max_risk_manager"] = w_slider(
-        "Yönetici risk eşiği", 0.0, 1.0, float(rules["max_risk_manager"]), "rule_max_risk_manager", step=0.01
+        "Yönetici risk eşiği",
+        0.0,
+        1.0,
+        default_mgr_risk,
+        "rule_max_risk_manager",
+        step=0.01,
+        on_change=_sync_auto_le_manager_risk,
+        args=(default_mgr_risk,),
     )
+    if st.session_state.get("rule_clamp_notice"):
+        st.warning(st.session_state["rule_clamp_notice"])
     rules["max_overrun_pct"] = w_slider(
         "Maks. bütçe aşımı % (Yönetici → Kriz eşiği)", 0, 100, int(rules["max_overrun_pct"]), "rule_max_overrun_pct"
     )

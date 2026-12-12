@@ -22,6 +22,7 @@ from engine.loader import (
 )
 from engine.plans import build_all_plans
 from engine.whatif import apply_scenario_changes
+from engine.ybs_rules import resolve_ybs_rules
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_PATH = str(ROOT / "app.py")
@@ -145,13 +146,23 @@ def test_07_load_state_validates_types_and_non_negative(tmp_path):
             load_state(p)
 
 
-def test_08_app_stops_before_plans_on_inconsistent_rules():
+def test_08_app_prevents_inconsistent_rules_and_keeps_strict_validation():
+    # Motor doğrulaması gevşetilmez: geçersiz kombinasyon doğrudan reddedilir
+    state = load_state()
+    bad_rules = dict(load_rules(state), auto_limit=300000, manager_limit=250000)
+    with pytest.raises(ValueError, match="Otonom limit"):
+        resolve_ybs_rules(bad_rules, state)
+
+    # Arayüz on_change ile otonom limiti yönetici limitine indirir; sayfa durmaz
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     at.sidebar.number_input(key="rule_auto_limit").set_value(300000).run()
     assert not at.exception
-    assert any("Otonom limit" in e.value or "tutarsızlık" in e.value for e in at.error)
-    assert not any("Plan karşılaştırması" in s.value for s in at.subheader), "Geçersiz eşiklerle plan hesaplanmamalı"
+    assert not any("tutarsızlık" in e.value for e in at.error)
+    assert at.session_state["rule_auto_limit"] == 250000
+    assert at.session_state["rule_manager_limit"] == 250000
+    assert any("indirildi" in w.value for w in at.sidebar.warning)
+    assert any("Plan karşılaştırması" in s.value for s in at.subheader)
 
 
 def test_09_audit_blocks_duplicate_decision_and_unauthorized_roles():
