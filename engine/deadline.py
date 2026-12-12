@@ -168,6 +168,14 @@ def analyze_decision_deadlines(
     base_crit_days: float | None = None
     base_pen: float | None = None
 
+    decide_rules = {
+        "auto_limit": r.auto_limit,
+        "manager_limit": r.manager_limit,
+        "max_risk_auto": r.max_risk_auto,
+        "max_risk_manager": r.max_risk_manager,
+        "max_overrun_pct": r.max_overrun_pct,
+        "total_budget": r.total_budget,
+    }
     for idx, d in enumerate(sorted(set(delay_days_options))):
         if d < 0:
             raise ValueError("Erteleme günü negatif olamaz.")
@@ -180,7 +188,7 @@ def analyze_decision_deadlines(
         plan["name"] = profile_name
         plan["weights"] = weights
         plan["overrun_pct"] = budget_overrun_pct(plan["spend"], r.total_budget)
-        plan["authority"] = decide(plan, rules)
+        plan["authority"] = decide(plan, decide_rules)
         gov = evaluate_plan_governance(plan, delayed_state, r)
 
         crit_days = round(

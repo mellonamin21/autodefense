@@ -38,10 +38,8 @@ from engine.ybs_rules import resolve_ybs_rules
 
 
 def _sim_now() -> datetime:
-    if "ds_clock_base" not in st.session_state:
-        st.session_state["ds_clock_base"] = datetime.now(timezone.utc)
-        st.session_state["ds_clock_offset_min"] = 0
-    return st.session_state["ds_clock_base"] + timedelta(minutes=st.session_state["ds_clock_offset_min"])
+    offset = int(st.session_state.get("ds_clock_offset_min", 0))
+    return datetime.now(timezone.utc) + timedelta(minutes=offset)
 
 
 def _render_plan_diff(diff: PlanDiff, title: str) -> None:
@@ -121,37 +119,80 @@ def render_decision_support_suite(
     rules: dict[str, Any],
     *,
     include_transit: bool = False,
+    session: PlanSession | None = None,
+    audit_log: AuditLog | None = None,
 ) -> None:
     """Bütünleşik Karar Destek Paneli: Override Fark, Bütçe Eğrisi, Kök Neden, SLA, Kısmi Onay, Karar Son Saati."""
     st.divider()
     st.subheader("Akıllı Kriz Karar Destek ve Yönetişim Merkezi")
 
     r = resolve_ybs_rules(rules, state)
-    plan_sig = (
-        plan.get("name"),
-        round(float(plan.get("spend", 0.0)), 2),
-        len(plan.get("lines", [])),
-        state.get("scenario_id"),
+    rule_sig = (
+        r.auto_limit,
+        r.manager_limit,
+        r.max_risk_auto,
+        r.max_risk_manager,
+        r.max_overrun_pct,
+        r.total_budget,
+        include_transit,
     )
-    if st.session_state.get("ds_plan_sig") != plan_sig or "ds_session" not in st.session_state:
-        st.session_state["ds_plan_sig"] = plan_sig
-        st.session_state["ds_session"] = PlanSession(active_plan=plan)
-        st.session_state["ds_override_preview"] = None
-        st.session_state["ds_replan_preview"] = None
-        st.session_state["ds_approved_keys"] = set()
-        st.session_state["ds_excluded_pairs"] = set()
-        st.session_state["ds_clock_base"] = datetime.now(timezone.utc)
-        st.session_state["ds_clock_offset_min"] = 0
-        st.session_state["ds_workflow"] = ApprovalWorkflow(plan, state, r, clock=_sim_now)
+    if session is None:
+        plan_sig = (
+            plan.get("name"),
+            round(float(plan.get("spend", 0.0)), 2),
+            tuple(
+                sorted(
+                    (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
+                    for l in plan.get("lines", [])
+                )
+            ),
+            state.get("scenario_id"),
+            rule_sig,
+        )
+        if st.session_state.get("ds_plan_sig") != plan_sig or "ds_session" not in st.session_state:
+            st.session_state["ds_plan_sig"] = plan_sig
+            st.session_state["ds_session"] = PlanSession(active_plan=plan)
+            st.session_state["ds_override_preview"] = None
+            st.session_state["ds_replan_preview"] = None
+            st.session_state["ds_approved_keys"] = set()
+            st.session_state["ds_excluded_pairs"] = set()
+            st.session_state["ds_clock_offset_min"] = 0
+            st.session_state["ds_workflow"] = ApprovalWorkflow(plan, state, r, clock=_sim_now)
+            st.session_state["ds_wf_sig"] = plan_sig
+        session = st.session_state["ds_session"]
+    else:
+        st.session_state.setdefault("ds_approved_keys", set())
+        st.session_state.setdefault("ds_excluded_pairs", set())
+        st.session_state.setdefault("ds_clock_offset_min", 0)
 
-    session: PlanSession = st.session_state["ds_session"]
     active_plan = session.active_plan
-    log: AuditLog = st.session_state.get("ybs_audit_log") or AuditLog(
-        requires_reason=r.override_requires_reason,
-        revert_window_min=r.revert_window_min,
-        clock=_sim_now,
+    wf_sig = (
+        active_plan.get("name"),
+        tuple(
+            sorted(
+                (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
+                for l in active_plan.get("lines", [])
+            )
+        ),
+        state.get("scenario_id"),
+        rule_sig,
+    )
+    if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
+        st.session_state["ds_wf_sig"] = wf_sig
+        st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
+
+    log: AuditLog = (
+        audit_log
+        if audit_log is not None
+        else st.session_state.get("ybs_audit_log")
+        or AuditLog(
+            requires_reason=r.override_requires_reason,
+            revert_window_min=r.revert_window_min,
+            clock=_sim_now,
+        )
     )
     wf: ApprovalWorkflow = st.session_state["ds_workflow"]
+    wf.sync_from_audit_log(log)
     gov = evaluate_plan_governance(active_plan, state, r)
     sla_snaps = wf.check_slas(audit_log=log)
 
@@ -183,9 +224,12 @@ def render_decision_support_suite(
                 "Yeni Tedarikçi",
                 alt_sups,
                 index=alt_sups.index(sel_line["supplier"]) if sel_line["supplier"] in alt_sups else 0,
-                key="ds_ov_sup",
+                key=f"ds_ov_sup_{sel_key}",
             )
-            new_qty = oc3.number_input("Yeni Miktar", 0, 1000, int(sel_line["qty"]), step=5, key="ds_ov_qty")
+            max_ov_qty = max(1000, int(sel_line["qty"]) * 2)
+            new_qty = oc3.number_input(
+                "Yeni Miktar", 0, max_ov_qty, int(sel_line["qty"]), step=5, key=f"ds_ov_qty_{sel_key}"
+            )
             reopt = oc4.checkbox("Kalanı Yeniden Optimize Et", value=True, key="ds_ov_reopt")
 
             oa1, oa2 = st.columns([1, 2])
@@ -245,12 +289,25 @@ def render_decision_support_suite(
         st.divider()
         st.markdown("### 2) Satır Bazında Kısmi Onay, Ret ve Yeniden Planlama")
         if lines:
+            q_rp = st.text_input("Kısmi onay satırı ara (Bileşen / Tedarikçi)", "", key="ds_rp_search") if len(lines) > 12 else ""
+            visible_lines = [
+                ln for ln in lines
+                if not q_rp.strip() or q_rp.strip().lower() in f"{ln['component']}/{ln['supplier']}".lower()
+            ]
+            if len(visible_lines) > 12:
+                st.caption(f"İlk 12 satır gösteriliyor (eşleşen: {len(visible_lines)} / toplam {len(lines)} satır). Arama kutusuyla diğer satırlara erişebilirsiniz.")
+            approved_set = st.session_state.get("ds_approved_keys", set())
             rp_decs: list[LineDecision] = []
-            for ln in lines[:12]:
+            for ln in visible_lines[:12]:
                 k = f"{ln['component']}/{ln['supplier']}"
+                is_app = k in approved_set
                 rc1, rc2, rc3 = st.columns([2, 1, 2])
-                rc1.write(f"**{k}** ({ln['qty']} adet · {usd(ln['qty'] * ln['unit_cost'])})")
-                act_s = rc2.selectbox("Karar", [a.value for a in LineAction], index=2, key=f"ds_rp_act_{k}", label_visibility="collapsed")
+                badge = " ✅" if is_app else ""
+                rc1.write(f"**{k}**{badge} ({ln['qty']} adet · {usd(ln['qty'] * ln['unit_cost'])})")
+                default_idx = 0 if is_app else 2
+                act_s = rc2.selectbox(
+                    "Karar", [a.value for a in LineAction], index=default_idx, key=f"ds_rp_act_{k}", label_visibility="collapsed"
+                )
                 r_txt = rc3.text_input("Gerekçe", placeholder="Ret gerekçesi", key=f"ds_rp_rsn_{k}", label_visibility="collapsed")
                 rp_decs.append(LineDecision(k, LineAction(act_s), r_txt))
 
@@ -275,6 +332,11 @@ def render_decision_support_suite(
                     f"Onaylanıp Korunan: {len(rp_prev.approved_keys)} | Reddedilen: {len(rp_prev.rejected_keys)} | "
                     f"Bekleyen: {len(rp_prev.pending_keys)} | Yeni Alternatif: {len(rp_prev.newly_created_keys)}"
                 )
+                if rp_prev.approved_line_warnings:
+                    st.warning("**Onaylı Satır Uyarıları:**\n" + "\n".join(f"- {w}" for w in rp_prev.approved_line_warnings))
+                if rp_prev.required_approvals:
+                    req_txt = ", ".join(f"`{k}` ({LEVEL_LABELS[lvl]})" for k, lvl in rp_prev.required_approvals[:8])
+                    st.caption(f"Yeniden planlama sonrası gereken onaylar: {req_txt}")
                 rp_actor = st.selectbox("Kısmi Onay Aktörü", list(UI_HUMAN_ROLES), key="ds_rp_actor")
                 if st.button("Kısmi Planı Uygula", key="ds_rp_commit_btn", type="primary"):
                     try:
@@ -299,6 +361,8 @@ def render_decision_support_suite(
             st.warning(dl.data_note)
         else:
             st.caption(f"{dl.data_note} · Güvenlik tamponu: **{dl.safety_buffer_days} gün**")
+            if len(dl.component_deadlines) > 15:
+                st.caption(f"İlk 15 bileşen gösteriliyor (toplam {len(dl.component_deadlines)} bileşen).")
             st.dataframe(
                 pd.DataFrame(
                     [
@@ -397,7 +461,7 @@ def render_decision_support_suite(
                             "Stoksuz Gün": rc.base_stockout_days,
                             "Karşılanamayan": rc.base_unmet_qty,
                             "Kök Neden": rc.primary_cause,
-                            "Bütçe Çözebilir mi?": "Evet" if rc.solvable_by_budget else "Hayır",
+                            "Bütçe Çözebilir mi?": "Belirsiz" if rc.solvable_by_budget is None else ("Evet" if rc.solvable_by_budget else "Hayır"),
                             "Açıklama": rc.explanation,
                         }
                         for rc in rcs
@@ -422,7 +486,7 @@ def render_decision_support_suite(
 
         st.divider()
         st.markdown("### 4) Onay Yaşam Döngüsü, Deterministik SLA ve Eskalasyon")
-        sc1, sc2, sc3, sc4 = st.columns([2, 1, 1, 1])
+        sc1, sc2, sc3, sc4, sc5 = st.columns([2, 1, 1, 1, 1])
         sc1.write(f"Simüle SLA saati: **+{st.session_state.get('ds_clock_offset_min', 0)} dk**")
         if sc2.button("+5 dk", key="ds_clk_5"):
             st.session_state["ds_clock_offset_min"] += 5
@@ -432,6 +496,10 @@ def render_decision_support_suite(
             st.rerun()
         if sc4.button("+35 dk", key="ds_clk_35"):
             st.session_state["ds_clock_offset_min"] += 35
+            st.rerun()
+        if sc5.button("Saati Sıfırla", key="ds_clk_reset"):
+            st.session_state["ds_clock_offset_min"] = 0
+            st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
             st.rerun()
 
         if sla_snaps:
@@ -453,6 +521,8 @@ def render_decision_support_suite(
                 width="stretch",
                 hide_index=True,
             )
+        else:
+            st.success("Bekleyen SLA kalemi yok — tüm zorunlu onaylar tamamlandı veya otonom yürütüldü.")
 
     # ------------------------------------------------------------------
     # 3. JÜRİ & TEKNİK DEĞERLENDİRMESİ

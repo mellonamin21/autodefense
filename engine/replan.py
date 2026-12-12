@@ -8,10 +8,11 @@ from enum import Enum
 from typing import Any
 
 from .allocate import allocate_component, compute_needs
-from .audit import AuditLog
+from .audit import APPROVE, AUTO, OVERRIDE, AuditLog
 from .governance import Level, evaluate_plan_governance
 from .kpi import Kpi, compute_kpis
-from .override import PlanDiff, PlanSession, diff_plans, rebuild_plan_from_lines
+from .override import PlanDiff, PlanSession, _plan_sig, diff_plans, rebuild_plan_from_lines
+from .plans import _resolve_profiles
 from .ybs_rules import resolve_ybs_rules
 
 PLAN_GATE_TARGET = "PLAN_KAPISI"
@@ -101,8 +102,12 @@ def preview_partial_replan(
     # Reddedilen satırlardan doğan kalan talebi alternatif aktif tedarikçilere yeniden ata
     cov_map = snapshot.get("coverage") or {c["id"]: c["target_coverage_days"] for c in state["components"]}
     needs = compute_needs(state, cov_map, include_transit)
-    weights = tuple(snapshot.get("weights", (0.40, 0.30, 0.30)))
-    use_penalty = snapshot.get("name") != "En Ekonomik"
+    profiles = _resolve_profiles(rules)
+    plan_name = snapshot.get("name", "Dengeli (önerilen)")
+    prof_w, use_penalty = profiles.get(
+        plan_name, (tuple(snapshot.get("weights", (0.40, 0.30, 0.30))), plan_name != "En Ekonomik")
+    )
+    weights = tuple(snapshot.get("weights", prof_w))
 
     rejected_components = {cid for (cid, _) in excluded_pairs}
     rebuilt_lines = list(kept_lines)
@@ -129,8 +134,10 @@ def preview_partial_replan(
         rules,
         coverage=cov_map,
         include_transit=include_transit,
-        plan_name=snapshot.get("name", "Dengeli (önerilen)"),
+        plan_name=plan_name,
         weights=weights,
+        unconstrained_spend=snapshot.get("unconstrained_spend"),
+        unconstrained_penalty=snapshot.get("unconstrained_penalty"),
     )
     after_gov = evaluate_plan_governance(after_plan, state, r)
     plan_diff = diff_plans(snapshot, after_plan, state, rules, before_gov=before_gov, after_gov=after_gov)
@@ -187,9 +194,12 @@ def commit_partial_replan(
     actor: str,
 ) -> tuple[ReplanPreview, list[Kpi]]:
     """Kısmi onay/ret/bekletme planını atomik uygular ve yetki/denetim kayıtlarını işler."""
+    if _plan_sig(session.active_plan) != _plan_sig(preview.before_snapshot):
+        raise ValueError("Aktif plan önizlemeden sonra değişti; lütfen kısmi plan önizlemesini yenileyin.")
     r = resolve_ybs_rules(rules, state)
     before_gov = evaluate_plan_governance(preview.before_snapshot, state, r)
     before_map = {x["key"]: x for x in before_gov["lines"]}
+    latest_decisions = audit_log.latest_decision_by_target()
 
     backup_plan = copy.deepcopy(session.active_plan)
     backup_hist_len = len(session.history)
@@ -200,6 +210,9 @@ def commit_partial_replan(
             item = before_map[dec.line_key]
             lvl = item["cumulative_level"]
             if dec.action == LineAction.ONAYLA:
+                prev_entry = latest_decisions.get(dec.line_key)
+                if prev_entry is not None and prev_entry.action in (AUTO, APPROVE, OVERRIDE):
+                    continue
                 audit_log.approve(
                     dec.line_key,
                     actor,

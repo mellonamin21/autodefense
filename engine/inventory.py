@@ -1,14 +1,30 @@
-def analyze_components(state):
-    rules = state["governance_rules"]
-    crit = rules["critical_days_of_supply_threshold"]
-    warn = rules["warning_days_of_supply_threshold"]
+from .loader import load_rules
+
+_EPS = 1e-9
+
+
+def analyze_components(state, rules=None):
+    resolved = rules if isinstance(rules, dict) else load_rules(state)
+    gov = state.get("governance_rules") or {}
+    crit = float(
+        resolved.get(
+            "critical_dos",
+            gov.get("critical_days_of_supply_threshold", 5),
+        )
+    )
+    warn = float(
+        resolved.get(
+            "warning_dos",
+            gov.get("warning_days_of_supply_threshold", 8),
+        )
+    )
     rows = []
     for c in state["components"]:
         cons = c["daily_consumption"]
         dos = (c["current_stock"] / cons) if cons > 0 else float("inf")
-        if dos <= crit:
+        if dos <= crit + _EPS:
             status = "KRİTİK"
-        elif dos < warn:
+        elif dos < warn - _EPS:
             status = "UYARI"
         else:
             status = "NORMAL"

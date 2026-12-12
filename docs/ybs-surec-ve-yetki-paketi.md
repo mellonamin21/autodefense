@@ -41,9 +41,9 @@ flowchart LR
 
 ## 2. Yetki ve Onay Matrisi (`rules/rules.json` ile Birebir)
 
-Yetki iki katmanda değerlendirilir:
-1. **Sipariş Satırı Katmanı (`S-00..S-05`):** Her tedarikçi-bileşen siparişi kendi tutarı, doğrudan `route_disruption_risk` değeri ve kritik tükenme durumuna göre otonom yürütülür veya onaya düşer (`TEST-1C` burada anlık görünür).
-2. **Plan Kapısı Katmanı (`P-00..P-04`):** Tüm plan toplamının `350.000 $` acil bütçe tavanına göre aşım yüzdesi, önlenemeyen kritik tükenme ve kritik kapsama kısılması değerlendirilir.
+Yetki iki katmanda (artı kümülatif koruma katmanında) değerlendirilir:
+1. **Sipariş Satırı Katmanı (`S-00..S-05` + Kümülatif `S-06..S-08`):** Her tedarikçi-bileşen siparişi kendi tutarı, doğrudan `route_disruption_risk` değeri ve kritik tükenme durumuna göre değerlendirilir; ayrıca aynı tedarikçi (`S-06`), aynı bileşen bölünmüş sipariş (`S-07`) ve plan geneli kümülatif otonom taahhüt (`S-08`) sınırları denetlenir (`TEST-1C` burada anlık görünür).
+2. **Plan Kapısı Katmanı (`P-00..P-05`):** Tüm plan toplamının `350.000 $` acil bütçe tavanına göre aşım yüzdesi, yönetici limiti (`250.000 $`) kontrolü (`P-05`), önlenemeyen kritik tükenme (`P-02`) ve kritik kapsama kısılması (`P-04`) değerlendirilir.
 
 ### 2.1 Yetki Seviyeleri ve SLA Tablosu
 
@@ -64,16 +64,20 @@ Yetki iki katmanda değerlendirilir:
 | `S-05` | Sipariş Satırı | `CRITICAL` bileşende `stockout_days > 0` | 1 (Yönetici) |
 | `S-01` | Sipariş Satırı | `tutar > 250.000 $` | 2 (Kriz Masası) |
 | `S-02` | Sipariş Satırı | `route_disruption_risk > 0,55` (ör. kesintili tedarikçi manuel seçimi) | 2 (Kriz Masası) |
+| `S-06` | Kümülatif Satır | Aynı tedarikçide >= 2 satırın kümülatif toplamı (sabit nakliye tek kez) `> 50.000 $` / `> 250.000 $` | 1 / 2 |
+| `S-07` | Kümülatif Satır | Aynı bileşenin bölünmüş sipariş toplamı (`>= 2` satır) `> 50.000 $` / `> 250.000 $` | 1 / 2 |
+| `S-08` | Kümülatif Otonom | Plandaki Seviye 0 otonom satırların toplamı `> auto_limit` (otonom yürütme kilitlenir) | 1 / 2 |
 | `P-00` | Plan Kapısı | Toplam harcama `<= 350.000 $`, kritik tükenme ve kritik kısma yok | 0 (Otonom) |
 | `P-03` | Plan Kapısı | Acil bütçe aşımı `%0 – %15` bandında | 1 (Yönetici) |
 | `P-04` | Plan Kapısı | Bütçe kısıtı nedeniyle `CRITICAL` bileşen kapsama günü düşürüldü | 1 (Yönetici) |
 | `P-01` | Plan Kapısı | Acil bütçe aşımı `> %15` | 2 (Kriz Masası) |
 | `P-02` | Plan Kapısı | `CRITICAL` bileşende önlenemeyen tükenme veya karşılanamayan miktar | 2 (Kriz Masası) |
+| `P-05` | Plan Kapısı | Plan toplam harcaması `> yönetici limiti (250.000 $)` | 2 (Kriz Masası) |
 
 ### 2.3 İstisna Yönetimi ve Denetim İzi (`engine/audit.py`)
 - **Gerekçesiz Override Yasağı:** `override_requires_reason: true` kuralı gereği boş gerekçe ile sistem önerisi değiştirilemez (`ValueError`).
 - **Otonom Geri Alma Penceresi:** Seviye 0 otonom siparişler yürütüldükten sonra **`30 dakika`** içinde gerekçe girilerek durdurulabilir (`revert_auto`); süre dolunca veya aynı sipariş ikinci kez geri alınmak istenirse sistem reddeder.
-- **Denetim İzi Alanları:** Zaman damgası (UTC), İşlem (`TESPIT` / `OTONOM` / `ONAY` / `OVERRIDE` / `GERI_ALMA`), Aktör, Hedef (`CMP-xxx/SUP-yy`), Seviye, Detay ve Gerekçe.
+- **Denetim İzi Alanları:** Zaman damgası (UTC), İşlem (`TESPIT` / `OTONOM` / `ONAY` / `OVERRIDE` / `GERI_ALMA` / `RET` / `BEKLEME` / `ESKALASYON` / `SLA_IHLALI`), Aktör, Hedef (`CMP-xxx/SUP-yy` veya `PLAN_KAPISI`), Seviye, Detay ve Gerekçe.
 
 ---
 
@@ -82,7 +86,7 @@ Yetki iki katmanda değerlendirilir:
 | # | KPI Adı | Kategori | Hesaplama Formülü | Hedef (`rules.json`) | Ekran Veri Kaynağı |
 | --- | --- | --- | --- | --- | --- |
 | 1 | **Kritik Stok Tükenme Oranı** | Operasyonel | `(Tükenme/eksik yaşayan CRITICAL bileşen / Toplam CRITICAL bileşen) × 100` | `<= %0` | Bileşen sonuç tablosu |
-| 2 | **Kriz Karar Süresi** | Süreç | `Son karar zamanı − İlk kesinti tespit zamanı (dk)` | `<= 15 dk` | Denetim izi (`AuditLog`) |
+| 2 | **Kriz Karar Süresi** | Süreç | `Tüm zorunlu onaylar (satırlar + Plan Kapısı) tamamlandığında: Son onay zamanı − İlk kesinti tespit zamanı (dk)` | `<= 15 dk` | Denetim izi (`AuditLog`) |
 | 3 | **Acil Maliyet Sapması** | Finansal | `((Acil plan toplam maliyeti [mal + sabit nakliye] − Baz mal bedeli) / Baz mal bedeli) × 100` | `<= %18` | Plan karşılaştırma & baz fiyat |
 | 4 | **Otonom Öneri Kabul Oranı** | Yönetişim | `(Değiştirilmeden kabul edilen tekil öneri / Toplam tekil öneri) × 100` *(saha doğrulaması değil, öneri kabul oranıdır)* | `>= %85` | Denetim izi (`AuditLog`, tekilleştirilmiş) |
 | 5 | **Otonom Sipariş Payı** | Yönetişim (Bilgi) | `(Seviye 0 satır sayısı / Toplam sipariş satırı) × 100` | Bilgi | Satır bazlı onay kuyruğu |
@@ -112,4 +116,4 @@ Yetki iki katmanda değerlendirilir:
 3. **Stres Testleri Beklenen Çıktılar:**
    - **TEST-1A (`CMP-101` tüketim `9 → 13`, `CMP-105` `7 → 10`):** Stok ömürleri `CMP-101 = 2,8 gün` (`36/13`), `CMP-105 = 2,1 gün` (`21/10`) olur; 2 günde yetişen tek kaynak `SUP-02` (hava kargo) öne çıkar.
    - **TEST-1B (`SUP-02/CMP-101` kapasite `45 → 20`, `SUP-03` süre `4 → 7` gün):** `CMP-101` için `SUP-02` tek başına yetmez; sistem otomatik bölünmüş siparişe geçer.
-   - **TEST-1C (`auto_limit`: `50.000 → 30.000 $` veya jüri sorusu `40.000 $`):** `CMP-103/SUP-04` (`140 × 295 = 41.300 $`, risk `0,08`) satırı **Seviye 0 — Otonom (`S-00`)** durumundan anında **Seviye 1 — Yönetici Onayı (`S-03`)** durumuna geçer.
+   - **TEST-1C (`auto_limit`: `50.000 → 30.000 $` veya jüri sorusu `40.000 $`):** Canlı `Dengeli (önerilen)` planında 2 otonom satırın (`CMP-101/SUP-03` = `19.320 $` ve `CMP-102/SUP-04` = `17.813 $`) toplamı `37.133 $ > 30.000 $` olduğu için `S-08` kuralıyla toplu otonom yürütme anında kilitlenir ve iki satır **Seviye 1 — Yönetici Onayı** statüsüne yükselir (`Otonom Sipariş Payı %33,3 → %0,0`). Birim satır doğrulamasında (`S-03`) ise `CMP-103/SUP-04` (`140 × 295 = 41.300 $`, risk `0,08`) satırı `50.000 $`'da **Seviye 0 — Otonom (`S-00`)**, `40.000 $` ve `30.000 $`'da **Seviye 1 — Yönetici Onayı (`S-03`)** olur.

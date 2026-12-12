@@ -18,6 +18,7 @@ _EPS = 1e-9
 CAUSE_BUDGET = "BÜTÇE KISITI"
 CAUSE_CAPACITY = "TEDARİKÇİ KAPASİTE KISITI"
 CAUSE_LEAD_TIME = "FİZİKSEL TESLİMAT SÜRESİ KISITI"
+CAUSE_PROFILE = "PROFİL / HIZ TERCİHİ"
 CAUSE_MIXED = "KARMA NEDEN"
 CAUSE_UNKNOWN = "BELİRLENEMEDİ"
 
@@ -133,13 +134,21 @@ def run_budget_scenarios(
     base_cost: float | None = None
     prev_crit_days: float | None = None
 
+    decide_rules = {
+        "auto_limit": r.auto_limit,
+        "manager_limit": r.manager_limit,
+        "max_risk_auto": r.max_risk_auto,
+        "max_risk_manager": r.max_risk_manager,
+        "max_overrun_pct": r.max_overrun_pct,
+        "total_budget": r.total_budget,
+    }
     for step in unique_steps:
         budget_usd = round(r.total_budget * (1.0 + step / 100.0), 2)
         plan = fit_budget(state, weights, budget_usd, include_transit=include_transit, use_penalty=use_pen)
         plan["name"] = profile_name
         plan["weights"] = weights
         plan["overrun_pct"] = budget_overrun_pct(plan["spend"], r.total_budget)
-        plan["authority"] = decide(plan, rules)
+        plan["authority"] = decide(plan, decide_rules)
         gov = evaluate_plan_governance(plan, state, r)
 
         crit_days = _critical_stockout_days(plan)
@@ -264,14 +273,39 @@ def decompose_stockout_root_causes(
         base_unmet = int(base_comp_res[cid].get("unmet", 0))
 
         lead_times: list[int] = []
+        zero_cap_active = False
         for s in state.get("suppliers", []):
             if s.get("status") == "DISRUPTED":
                 continue
             cap = (s.get("capabilities") or {}).get(cid)
-            if cap and int(cap.get("max_capacity", 0)) > 0 and s.get("lead_time_days") is not None:
-                lead_times.append(int(s["lead_time_days"]))
+            if cap and s.get("lead_time_days") is not None:
+                if int(cap.get("max_capacity", 0)) > 0:
+                    lead_times.append(int(s["lead_time_days"]))
+                else:
+                    zero_cap_active = True
 
         if not lead_times:
+            if zero_cap_active:
+                out.append(
+                    StockoutRootCause(
+                        component_id=cid,
+                        criticality=crit,
+                        base_stockout_days=base_so,
+                        base_unmet_qty=base_unmet,
+                        primary_cause=CAUSE_CAPACITY,
+                        contributing_causes=(CAUSE_CAPACITY,),
+                        solvable_by_budget=False,
+                        counterfactual_budget_stockout_days=float(cf_b_map[cid]["stockout_days"]),
+                        counterfactual_capacity_stockout_days=float(cf_c_map[cid]["stockout_days"]),
+                        fastest_lead_time_days=None,
+                        days_of_supply=round(dos, 2),
+                        explanation=(
+                            "Aktif tedarikçilerin bu bileşen için kullanılabilir kapasitesi 0 olduğundan "
+                            "bütçe artışı tek başına tükenmeyi çözemez; kapasite kısıtı belirleyicidir."
+                        ),
+                    )
+                )
+                continue
             out.append(
                 StockoutRootCause(
                     component_id=cid,
@@ -298,17 +332,21 @@ def decompose_stockout_root_causes(
         causes: list[str] = []
         details: list[str] = []
 
-        budget_helped = (
-            cb_so < base_so - _EPS
-            or cb_un < base_unmet
-            or cbf_so < base_so - _EPS
-            or cbf_un < base_unmet
-        )
+        # Bütçe kısıtı yalnızca aynı profilde bütçe tavanı kaldırıldığında iyileşme varsa doğrudur
+        budget_helped = cb_so < base_so - _EPS or cb_un < base_unmet
         if budget_helped:
             causes.append(CAUSE_BUDGET)
             details.append(
                 f"Bütçe tavanı kaldırılınca tükenme {base_so:.2f} -> {cb_so:.2f} gün, "
                 f"karşılanamayan talep {base_unmet} -> {cb_un} adet oldu."
+            )
+
+        profile_helped = cbf_so < cb_so - _EPS or cbf_un < cb_un
+        if profile_helped:
+            causes.append(CAUSE_PROFILE)
+            details.append(
+                f"Aynı sınırsız bütçede '{prof}' yerine 'En Hızlı' profile geçilince tükenme "
+                f"{cb_so:.2f} -> {cbf_so:.2f} gün oldu (profilin hız/maliyet tercihi etkili)."
             )
 
         cap_helped = cc_so < cbf_so - _EPS or cc_un < cbf_un

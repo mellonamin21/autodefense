@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
-from .audit import AuditLog
+from .audit import APPROVE, AUTO, OVERRIDE, REJECT, REVERT, AuditLog
 from .governance import LEVEL_LABELS, Level, evaluate_plan_governance
 from .ybs_rules import YbsRules, resolve_ybs_rules
 
@@ -167,13 +167,38 @@ class ApprovalWorkflow:
                 component_dos=min_dos,
             )
 
+    def sync_from_audit_log(self, audit_log: AuditLog) -> None:
+        """Denetim izinde başka panelden kaydedilen onay/override/ret/geri alma kararlarını kuyruğa yansıtır."""
+        latest = audit_log.latest_decision_by_target()
+        action_to_status = {
+            AUTO: DecisionStatus.OTONOM_AKTIF,
+            APPROVE: DecisionStatus.ONAYLANDI,
+            OVERRIDE: DecisionStatus.OVERRIDE,
+            REJECT: DecisionStatus.REDDEDILDI,
+            REVERT: DecisionStatus.GERI_ALINDI,
+        }
+        for target_id, item in self.items.items():
+            entry = latest.get(target_id)
+            if entry is None and target_id == PLAN_GATE_TARGET:
+                entry = latest.get("PLAN")
+            if entry is None:
+                continue
+            mapped = action_to_status.get(entry.action)
+            if mapped is not None and item.status != mapped:
+                item.status = mapped
+                item.actor = entry.actor
+                item.reason = entry.reason
+                item.updated_at = entry.ts
+                if mapped == DecisionStatus.OTONOM_AKTIF:
+                    item.revert_deadline = entry.ts + timedelta(minutes=self.rules.revert_window_min)
+
     def sync_auto_executions(self, audit_log: AuditLog) -> None:
         """Otonom aktif satırlar için (toplam otonom limit izin veriyorsa) OTONOM kaydı oluşturur."""
         if not self.gov.get("auto_total_allowed", True):
             return
-        existing = {e.target for e in audit_log.entries if e.action == "OTONOM"}
+        latest = audit_log.latest_decision_by_target()
         for item in self.items.values():
-            if item.status == DecisionStatus.OTONOM_AKTIF and item.target_id not in existing:
+            if item.status == DecisionStatus.OTONOM_AKTIF and item.target_id not in latest:
                 audit_log.auto_execute(
                     item.target_id,
                     detail=f"Seviye 0 otonom yürütme ({self.rules.revert_window_min} dk geri alma penceresi)",

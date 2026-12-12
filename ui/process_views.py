@@ -64,8 +64,9 @@ def render_process_transformation(
             f"veya kritik tükenme → Kriz Masası (SLA ≤ {r.sla_for(2)} dk)."
         )
 
-    st.markdown("**Yetki ve Onay Matrisi (canlı — şu an tetiklenen satırlar vurgulanır)**")
+    st.markdown("**Yetki ve Onay Matrisi (canlı — şu an tetiklenen satırlar ve plan kapısı vurgulanır)**")
     counts = {lvl: sum(1 for i in eff if i["effective_level"] == lvl) for lvl in Level}
+    plan_lvl = gov["plan_level"]
     matrix = pd.DataFrame([
         {
             "Seviye": f"{_ICON[Level.AUTO]} {LEVEL_LABELS[Level.AUTO]}",
@@ -77,6 +78,7 @@ def render_process_transformation(
             "SLA (dk)": r.sla_for(0),
             "İstisna / denetim": f"Audit log + {r.revert_window_min} dk geri alma",
             "Şu an tetiklenen satır": counts[Level.AUTO],
+            "Plan Kapısı": "TETİKLENDİ" if plan_lvl == Level.AUTO else "—",
         },
         {
             "Seviye": f"{_ICON[Level.MANAGER]} {LEVEL_LABELS[Level.MANAGER]}",
@@ -88,6 +90,7 @@ def render_process_transformation(
             "SLA (dk)": r.sla_for(1),
             "İstisna / denetim": "Gerekçeli override zorunlu",
             "Şu an tetiklenen satır": counts[Level.MANAGER],
+            "Plan Kapısı": "TETİKLENDİ" if plan_lvl == Level.MANAGER else "—",
         },
         {
             "Seviye": f"{_ICON[Level.CRISIS]} {LEVEL_LABELS[Level.CRISIS]}",
@@ -99,18 +102,20 @@ def render_process_transformation(
             "SLA (dk)": r.sla_for(2),
             "İstisna / denetim": "Gerekçe + kriz kayıt defteri",
             "Şu an tetiklenen satır": counts[Level.CRISIS],
+            "Plan Kapısı": "TETİKLENDİ" if plan_lvl == Level.CRISIS else "—",
         },
     ])
 
     def _hl(row: pd.Series) -> list[str]:
         lvl = [Level.AUTO, Level.MANAGER, Level.CRISIS][row.name]
-        on = row["Şu an tetiklenen satır"] > 0
-        return [f"background-color: {_FILL[lvl]}; font-weight: 600" if on else "" for _ in row]
+        on = row["Şu an tetiklenen satır"] > 0 or plan_lvl == lvl
+        return [f"background-color: {_FILL[lvl]}; color: #111111; font-weight: 600" if on else "" for _ in row]
 
     st.dataframe(matrix.style.apply(_hl, axis=1), width="stretch", hide_index=True)
+    plan_total_amount = sum((float(i["amount"]) for i in gov.get("lines", [])), 0.0)
     st.caption(
         f"Plan kapısı: **{_ICON[gov['plan_level']]} {gov['plan_label']}** · "
-        f"Plan toplamı {usd(float(gov['lines'] and sum(i['amount'] for i in gov['lines'])))} / acil bütçe {usd(r.total_budget)} · "
+        f"Plan toplamı {usd(plan_total_amount)} / acil bütçe {usd(r.total_budget)} · "
         f"bütçe aşımı %{gov['budget_overrun_pct']:.1f}."
     )
 
@@ -119,19 +124,19 @@ def render_process_transformation(
     st.dataframe(
         pd.DataFrame([
             {"KPI": "Kritik Stok Tükenme Oranı (Stock-out Rate)",
-             "Tanım / formül": "Tükenme yaşayan veya karşılanamayan CRITICAL bileşen sayısı ÷ toplam CRITICAL bileşen",
+             "Tanım / formül": "Tükenme yaşayan veya karşılanamayan CRITICAL bileşen sayısı ÷ toplam CRITICAL bileşen × 100",
              "Hedef": f"≤ %{t['critical_stockout_rate_max_pct']:g}"},
-            {"KPI": "Ortalama Kriz Tepki Süresi",
-             "Tanım / formül": "Son karar zamanı − kesinti tespit zamanı (AuditLog zaman damgaları)",
+            {"KPI": "Ortalama Kriz Tepki / Karar Süresi",
+             "Tanım / formül": "Tüm zorunlu onaylar tamamlandığında (son onay zamanı − kesinti tespit zamanı, AuditLog)",
              "Hedef": f"≤ {t['decision_time_max_min']:g} dk"},
             {"KPI": "Acil Tedarik Maliyet Sapması (%)",
-             "Tanım / formül": "(Acil plan mal bedeli − baz plan mal bedeli) ÷ baz plan mal bedeli × 100",
+             "Tanım / formül": "(Acil plan toplam maliyeti [mal + sabit nakliye] − baz mal bedeli) ÷ baz mal bedeli × 100",
              "Hedef": f"≤ %{t['cost_deviation_max_pct']:g}"},
-            {"KPI": "Otonom Karar İsabet / Override Oranı",
-             "Tanım / formül": "Değiştirilmeyen (override/geri alma olmayan) öneri ÷ toplam öneri × 100",
+            {"KPI": "Otonom Öneri Kabul / Override Oranı",
+             "Tanım / formül": "Değiştirilmeden kabul edilen tekil öneri ÷ toplam tekil öneri × 100 (saha doğrulaması değildir)",
              "Hedef": f"≥ %{t['autonomy_accuracy_min_pct']:g}"},
             {"KPI": "Otonom Sipariş Payı (bilgi)",
-             "Tanım / formül": "Seviye 0 satır sayısı ÷ toplam sipariş satırı",
+             "Tanım / formül": "Otonom yürütülebilir Seviye 0 satır sayısı ÷ toplam sipariş satırı × 100",
              "Hedef": "bilgi"},
         ]),
         width="stretch", hide_index=True,

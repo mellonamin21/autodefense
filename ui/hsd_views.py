@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections import defaultdict
 from typing import Any
 
 import pandas as pd
@@ -32,7 +34,8 @@ def render_bottleneck_alerts(rows: list[dict[str, Any]]) -> None:
     c1.metric("🔴 Kritik bileşen", crit)
     c2.metric("🟠 Uyarı bileşen", warn)
     soonest = min((r["Stok ömrü (gün)"] for r in rows), default=None)
-    c3.metric("En yakın stok tükenmesi", "—" if soonest is None else f"{soonest} gün")
+    soonest_txt = "—" if soonest is None or math.isinf(soonest) else f"{soonest} gün"
+    c3.metric("En yakın stok tükenmesi", soonest_txt)
     if msgs:
         (st.error if crit else st.warning)("**Darboğaz uyarıları (en acilden):**\n\n" + "\n".join(f"- {m}" for m in msgs))
     else:
@@ -107,7 +110,7 @@ def render_alternatives(
             text=[a["supplier"]], textposition="top center",
             marker={
                 "size": 14 + 46 * a["capacity"] / max_cap,
-                "color": color if color else a["route_risk"],
+                "color": color if color else [a["route_risk"]],
                 "cmin": 0, "cmax": 1, "colorscale": "RdYlGn_r",
                 "line": {"width": 3 if a["supplier"] in chosen else 1, "color": "#1f77b4" if a["supplier"] in chosen else "#555"},
                 "symbol": "x" if not a["eligible"] else "circle",
@@ -138,7 +141,13 @@ def render_projection(
 ) -> None:
     st.subheader("Canlı stok projeksiyonu (müdahalesiz vs. seçilen plan)")
     comp_ids = [c["id"] for c in state["components"]]
-    cid = st.selectbox("Projeksiyon bileşeni", comp_ids, key="proj_component")
+    comp_map = {c["id"]: c for c in state["components"]}
+    cid = st.selectbox(
+        "Projeksiyon bileşeni",
+        comp_ids,
+        format_func=lambda x: f"{x} — {comp_map[x]['name']} ({comp_map[x]['criticality_level']})",
+        key="proj_component",
+    )
     p = stock_projection(state, plan, cid, include_transit=include_transit)
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=p["days"], y=p["no_action"], name="Müdahalesiz", line={"color": "#d62728", "dash": "dash"}))
@@ -146,10 +155,18 @@ def render_projection(
     fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color="#ff7f0e",
                   annotation_text=f"Güvenlik stoğu ({p['safety_stock']})", annotation_position="bottom right")
     fig.add_hline(y=0, line_color="#555")
+    arrivals_by_day: dict[int, list[str]] = defaultdict(list)
     for day, qty, who in p["arrivals"]:
         if day <= p["days"][-1]:
-            fig.add_vline(x=day, line_dash="dot", line_color="#1f77b4",
-                          annotation_text=f"{who} +{qty}", annotation_position="top left")
+            arrivals_by_day[day].append(f"{who} +{qty}")
+    for day, labels in sorted(arrivals_by_day.items()):
+        fig.add_vline(
+            x=day,
+            line_dash="dot",
+            line_color="#1f77b4",
+            annotation_text=", ".join(labels),
+            annotation_position="top left",
+        )
     fig.update_layout(
         xaxis_title="Gün", yaxis_title="Stok (adet)", height=360,
         margin={"l": 20, "r": 20, "t": 30, "b": 40},

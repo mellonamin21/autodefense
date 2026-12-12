@@ -4,7 +4,8 @@ import io
 import pandas as pd
 import streamlit as st
 
-from engine.inventory import analyze_components
+from engine.governance import evaluate_plan_governance
+from engine.insights import enrich_components
 from engine.loader import (
     ORIGINAL_DATA_PATH,
     SYNTHETIC_DATA_PATH,
@@ -16,16 +17,24 @@ from engine.loader import (
     load_scenarios,
     load_state,
 )
-from engine.plans import build_all_plans
+from engine.override import PlanSession
+from engine.plans import _resolve_profiles, build_all_plans
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.ybs_rules import resolve_ybs_rules
 from ui.decision_views import render_decision_support_suite
+from ui.hsd_views import (
+    render_alternatives,
+    render_bottleneck_alerts,
+    render_live_impact,
+    render_projection,
+)
+from ui.process_views import render_process_transformation
 from ui.ybs_views import render_ybs_dashboard
 
 ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
 ORIG_LABEL = "Orijinal Veri (5 bileşen, 6 tedarikçi)"
 SYNTH_LABEL = "Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)"
-RESET_PREFIXES = ("rule_", "delay_", "edit_comp_", "edit_sup_")
+RESET_PREFIXES = ("rule_", "delay_", "edit_comp_", "edit_sup_", "ds_")
 
 
 def reset_all(clear_audit: bool = False):
@@ -206,7 +215,7 @@ sb.header("What-If parametreleri (Canlı Jüri Q&A)")
 include_transit = sb.checkbox("Yoldaki sevkiyatı hesaba kat (varış ≤ hedef gün)", value=False)
 cur_delay_default = int(state.get("disruption_event", {}).get("expected_delay_days", 12))
 delay_days = w_slider("Liman kesinti gecikmesi (gün)", 0, 30, cur_delay_default, "delay_days")
-state["disruption_event"]["expected_delay_days"] = delay_days
+state.setdefault("disruption_event", {})["expected_delay_days"] = delay_days
 for c in state["components"]:
     t = c.get("in_transit_delayed")
     if t:
@@ -251,18 +260,20 @@ with sb.expander("Seçilen bileşen parametreleri", expanded=True):
         key="selected_edit_comp",
     )
     sel_c = comp_map[sel_cid]
+    cons_val = int(sel_c["daily_consumption"])
+    stock_val = int(sel_c["current_stock"])
     new_cons = st.slider(
         f"{sel_cid} günlük tüketim",
         1,
-        80,
-        int(sel_c["daily_consumption"]),
+        max(80, cons_val),
+        cons_val,
         key=f"edit_comp_cons_{sel_cid}",
     )
     new_stock = st.slider(
         f"{sel_cid} mevcut stok",
         0,
-        500,
-        int(sel_c["current_stock"]),
+        max(500, stock_val),
+        stock_val,
         key=f"edit_comp_stock_{sel_cid}",
     )
     if new_cons != int(sel_c["daily_consumption"]):
@@ -285,11 +296,12 @@ with sb.expander("Seçilen tedarikçi parametreleri"):
     )
     sel_s = sup_map[sel_sid]
     cur_sup_ed = sup_edits.get(sel_sid, {})
+    lead_val = int(sel_s["lead_time_days"])
     new_lead = st.slider(
         f"{sel_sid} teslim süresi (gün)",
         1,
-        40,
-        int(sel_s["lead_time_days"]),
+        max(40, lead_val),
+        lead_val,
         key=f"edit_sup_lead_{sel_sid}",
     )
     new_cap_mult = st.slider(
@@ -333,7 +345,7 @@ with sb.expander("Seçilen tedarikçi parametreleri"):
         st.caption("Düzenlenen tedarikçiler: " + ", ".join(sorted(sup_edits.keys())))
 
 # Etkilenen tedarikçi listesini güncel tut
-state["disruption_event"]["affected_supplier_ids"] = sorted(
+state.setdefault("disruption_event", {})["affected_supplier_ids"] = sorted(
     s["id"] for s in state["suppliers"] if s.get("status") == "DISRUPTED"
 )
 
@@ -352,23 +364,24 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         "Yönetici risk eşiği", 0.0, 1.0, float(rules["max_risk_manager"]), "rule_max_risk_manager", step=0.01
     )
     rules["max_overrun_pct"] = w_slider(
-        "Maks. bütçe aşımı % (otonom)", 0, 100, int(rules["max_overrun_pct"]), "rule_max_overrun_pct"
+        "Maks. bütçe aşımı % (Yönetici → Kriz eşiği)", 0, 100, int(rules["max_overrun_pct"]), "rule_max_overrun_pct"
     )
     rules["total_budget"] = w_number(
         "Toplam acil bütçe ($)", 0, max_budget_hi, int(rules["total_budget"]), "rule_total_budget", step=10000
     )
 
 try:
-    resolve_ybs_rules(rules, state)
+    r_obj = resolve_ybs_rules(rules, state)
 except ValueError as err:
     st.error(f"YBS yetki eşiklerinde tutarsızlık var — lütfen kenar çubuğundan düzeltin: {err}")
     st.stop()
 
 baseline = {p["name"]: p for p in build_all_plans(clone(base), dict(base_rules), include_transit)}
 
-# 3. Filtrelenebilir ve aranabilir darboğaz tablosu
-rows = analyze_components(state)
-st.subheader(f"Darboğaz tablosu ({len(rows)} bileşen)")
+# 3. Darboğaz uyarıları + filtrelenebilir ve aranabilir darboğaz tablosu
+rows = enrich_components(state, rules, base_state=base)
+st.subheader(f"Darboğaz tespiti ve stok tükenme riski ({len(rows)} bileşen)")
+render_bottleneck_alerts(rows)
 f_col1, f_col2, f_col3, f_col4 = st.columns([2, 1.5, 1.5, 1.2])
 q_comp = f_col1.text_input("Bileşen ara (ID / Ad / Kategori)", "", key="filter_comp_q")
 f_status = f_col2.multiselect("Durum", ["KRİTİK", "UYARI", "NORMAL"], default=["KRİTİK", "UYARI", "NORMAL"])
@@ -472,9 +485,59 @@ if econ_p and bal_p:
 
 names = [p["name"] for p in plans]
 choice = st.selectbox("Ayrıntısı görülecek plan", names, index=names.index("Dengeli (önerilen)"))
-p = plans[names.index(choice)]
+engine_plan = plans[names.index(choice)]
+
+# Kapalı döngü override / kısmi yeniden planlama oturumunu tüm panellerde tek kaynak olarak yönet
+base_plan_sig = (
+    engine_plan.get("name"),
+    tuple(
+        sorted(
+            (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
+            for l in engine_plan.get("lines", [])
+        )
+    ),
+    state.get("scenario_id"),
+    r_obj.auto_limit,
+    r_obj.manager_limit,
+    r_obj.max_risk_auto,
+    r_obj.max_risk_manager,
+    r_obj.max_overrun_pct,
+    r_obj.total_budget,
+    include_transit,
+)
+if st.session_state.get("ds_base_plan_sig") != base_plan_sig or "ds_session" not in st.session_state:
+    st.session_state["ds_base_plan_sig"] = base_plan_sig
+    st.session_state["ds_session"] = PlanSession(active_plan=clone(engine_plan))
+    st.session_state["ds_override_preview"] = None
+    st.session_state["ds_replan_preview"] = None
+    st.session_state["ds_approved_keys"] = set()
+    st.session_state["ds_excluded_pairs"] = set()
+    st.session_state["ds_clock_offset_min"] = 0
+    if "ds_workflow" in st.session_state:
+        del st.session_state["ds_workflow"]
+
+session: PlanSession = st.session_state["ds_session"]
+p = session.active_plan
 b = baseline[choice]
 a = p["authority"]
+cur_gov = evaluate_plan_governance(p, state, r_obj)
+base_gov = evaluate_plan_governance(b, base, base_rules)
+
+if session.history:
+    ob1, ob2 = st.columns([4, 1])
+    ob1.info(
+        f"Aktif plan üzerinde **{len(session.history)}** adet kapalı döngü override / kısmi yeniden planlama "
+        "uygulandı; aşağıdaki tüm tablolar, grafikler ve KPI'lar güncel planı yansıtır."
+    )
+    if ob2.button("Motor Planına Dön", key="ds_reset_to_engine"):
+        st.session_state["ds_session"] = PlanSession(active_plan=clone(engine_plan))
+        st.session_state["ds_override_preview"] = None
+        st.session_state["ds_replan_preview"] = None
+        st.session_state["ds_approved_keys"] = set()
+        st.session_state["ds_excluded_pairs"] = set()
+        if "ds_workflow" in st.session_state:
+            del st.session_state["ds_workflow"]
+        st.rerun()
 
 st.subheader(f"{choice} — karar ve gerekçe")
 msg = f'{ICON[a["level"]]} **{a["label"]}** | Onay mercii: {a["owner"]}'
@@ -578,10 +641,34 @@ st.download_button(
     file_name="autodefense_plan_raporu.csv",
     mime="text/csv",
 )
+profiles_cfg = _resolve_profiles(rules)
+_, active_use_penalty = profiles_cfg.get(choice, (p["weights"], choice != "En Ekonomik"))
+cost_note = (
+    "gecikme cezası dahil etkin birim maliyettir"
+    if active_use_penalty
+    else "gecikme cezası hariç saf birim maliyettir"
+)
 st.caption(
     f'Harcama = mal bedeli {p["goods"]:,.0f} $ + sabit nakliye {p["shipping"]:,.0f} $ (tedarikçi başına bir kez). '
     f'Skor = {p["weights"][0]}×maliyet + {p["weights"][1]}×süre + {p["weights"][2]}×risk '
-    f'(maliyet, gecikme cezası dahil etkin birim maliyettir).'
+    f'(maliyet, {cost_note}).'
+)
+
+st.divider()
+render_alternatives(state, p, p["weights"], active_use_penalty)
+st.divider()
+render_projection(state, p, include_transit)
+st.divider()
+render_live_impact(
+    p,
+    b,
+    cur_gov,
+    base_gov,
+    r_obj.auto_limit,
+    float(base_rules["auto_limit"]),
+    state=state,
+    base_state=base,
+    rules=rules,
 )
 
 render_ybs_dashboard(
@@ -595,9 +682,12 @@ render_ybs_dashboard(
     is_synthetic=is_synth,
 )
 
+render_process_transformation(cur_gov, rules, r_obj)
+
 render_decision_support_suite(
     p,
     state,
     rules,
     include_transit=include_transit,
+    session=session,
 )
