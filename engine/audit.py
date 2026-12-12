@@ -1,4 +1,4 @@
-"""engine/audit.py - Denetim izi (Audit Log), gerekçeli override ve 30 dk geri alma."""
+"""engine/audit.py - Denetim izi (Audit Log), rol/tekrar kontrolü, gerekçeli override ve 30 dk geri alma."""
 
 from __future__ import annotations
 
@@ -15,6 +15,36 @@ AUTO = "OTONOM"
 APPROVE = "ONAY"
 OVERRIDE = "OVERRIDE"
 REVERT = "GERI_ALMA"
+
+# Yetki seviyesine göre izinli karar verici roller
+ALLOWED_ROLES: dict[Level, frozenset[str]] = {
+    Level.AUTO: frozenset({"Sistem"}),
+    Level.MANAGER: frozenset(
+        {
+            "Tedarik Yöneticisi",
+            "Operasyon Yöneticisi",
+            "Tedarik / Operasyon Yöneticisi",
+            "Yönetici",
+            "Kriz Masası",
+            "Üst Komuta",
+            "Kriz Masası / Üst Komuta",
+        }
+    ),
+    Level.CRISIS: frozenset(
+        {
+            "Kriz Masası",
+            "Üst Komuta",
+            "Kriz Masası / Üst Komuta",
+        }
+    ),
+}
+
+UI_HUMAN_ROLES: tuple[str, ...] = (
+    "Tedarik Yöneticisi",
+    "Operasyon Yöneticisi",
+    "Kriz Masası",
+    "Üst Komuta",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +73,30 @@ class AuditLog:
         self.requires_reason = requires_reason
         self.revert_window = timedelta(minutes=revert_window_min)
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _validate_role(self, actor: str, level: int | Level) -> str:
+        clean_actor = actor.strip()
+        if not clean_actor:
+            raise ValueError("Aktör alanı boş olamaz.")
+        lvl = Level(int(level))
+        allowed = ALLOWED_ROLES[lvl]
+        if clean_actor not in allowed:
+            raise ValueError(
+                f"'{clean_actor}' rolü {LEVEL_LABELS[lvl]} için yetkili değil. "
+                f"İzinli roller: {', '.join(sorted(allowed))}"
+            )
+        return clean_actor
+
+    def _last_decision_event(self, target: str) -> AuditEntry | None:
+        clean_target = target.strip()
+        return next(
+            (
+                e
+                for e in reversed(self.entries)
+                if e.target == clean_target and e.action in (AUTO, APPROVE, OVERRIDE, REVERT)
+            ),
+            None,
+        )
 
     def _add(
         self,
@@ -79,17 +133,40 @@ class AuditLog:
         target: str,
         detail: str = "",
         level: int | Level = Level.AUTO,
+        plan_level: int | Level = Level.AUTO,
     ) -> AuditEntry:
-        """Yalnızca Seviye 0 otonom siparişlerin otomatik yürütülmesine izin verir."""
+        """Yalnızca Plan Kapısı Seviye 0 ve satır Seviye 0 olan, daha önce işlenmemiş siparişleri yürütür."""
+        if int(plan_level) != int(Level.AUTO):
+            raise ValueError(
+                f"Plan Kapısı Seviye {int(plan_level)} olduğu için otonom yürütme kilitlidir; "
+                "önce plan düzeyi insan onayı gerekir."
+            )
         if int(level) != int(Level.AUTO):
             raise ValueError(
                 f"{target} için yetki seviyesi Seviye {int(level)}; "
                 "Seviye 1 ve Seviye 2 siparişler otonom yürütülemez, insan onayı zorunludur."
             )
+        last = self._last_decision_event(target)
+        if last is not None:
+            if last.action == REVERT:
+                raise ValueError(
+                    f"{target} daha önce geri alındı; tekrar otonom yürütülemez, insan onayı gerekir."
+                )
+            raise ValueError(
+                f"{target} için aktif karar zaten mevcut ({last.action}); tekrar otonom yürütülemez."
+            )
         return self._add(AUTO, "Sistem", target, Level.AUTO, detail)
 
     def approve(self, target: str, actor: str, level: int | Level, detail: str = "") -> AuditEntry:
-        return self._add(APPROVE, actor, target, level, detail)
+        """Yetkili rol tarafından tek seferlik onay kaydı ekler (geri alınmış sipariş yeniden onaylanabilir)."""
+        required_lvl = Level.MANAGER if int(level) == int(Level.AUTO) else Level(int(level))
+        clean_actor = self._validate_role(actor, required_lvl)
+        last = self._last_decision_event(target)
+        if last is not None and last.action in (AUTO, APPROVE, OVERRIDE):
+            raise ValueError(
+                f"{target} için aktif karar zaten mevcut ({last.action}); tekrar onaylanamaz."
+            )
+        return self._add(APPROVE, clean_actor, target, level, detail)
 
     def override(
         self,
@@ -99,13 +176,18 @@ class AuditLog:
         detail: str,
         reason: str,
     ) -> AuditEntry:
+        """Yetkili rol tarafından gerekçeli manuel override kaydeder."""
         if self.requires_reason and not reason.strip():
             raise ValueError("Override için gerekçe zorunludur.")
-        return self._add(OVERRIDE, actor, target, level, detail, reason)
+        required_lvl = Level.MANAGER if int(level) == int(Level.AUTO) else Level(int(level))
+        clean_actor = self._validate_role(actor, required_lvl)
+        return self._add(OVERRIDE, clean_actor, target, level, detail, reason)
 
     def revert_auto(self, target: str, actor: str, reason: str) -> AuditEntry:
+        """Otonom siparişi geri alma penceresi içinde yetkili rol ve gerekçeyle iptal eder."""
         if not reason.strip():
             raise ValueError("Geri alma için gerekçe zorunludur.")
+        clean_actor = self._validate_role(actor, Level.MANAGER)
 
         clean_target = target.strip()
         last_event = next(
@@ -128,7 +210,7 @@ class AuditLog:
             raise ValueError("Geri alma penceresi doldu.")
 
         return self._add(
-            REVERT, actor, clean_target, Level.MANAGER, "Otonom sipariş geri alındı", reason
+            REVERT, clean_actor, clean_target, Level.MANAGER, "Otonom sipariş geri alındı", reason
         )
 
     def decision_minutes(self) -> float | None:

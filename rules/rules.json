@@ -18,17 +18,20 @@
     "En Hızlı": {
       "cost": 0.15,
       "time": 0.70,
-      "risk": 0.15
+      "risk": 0.15,
+      "use_penalty": true
     },
     "En Ekonomik": {
-      "cost": 0.70,
-      "time": 0.10,
-      "risk": 0.20
+      "cost": 0.80,
+      "time": 0.05,
+      "risk": 0.15,
+      "use_penalty": false
     },
     "Dengeli (önerilen)": {
       "cost": 0.40,
       "time": 0.30,
-      "risk": 0.30
+      "risk": 0.30,
+      "use_penalty": true
     }
   },
   "sla_minutes": {

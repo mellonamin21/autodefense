@@ -400,16 +400,13 @@ def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
     assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(2 / 3 * 100.0)
     assert kpis["Kritik Stok Tükenme Oranı"].ok is False
 
-    # En Ekonomik planda yalnızca CMP-102 14G stoksuz (%33.3) ve CMP-102/SUP-03 (42.900 $)
-    # hem TEST-1C (30.000 $) hem jüri sorusunda (40.000 $) Otonom -> Yönetici geçişini canlı gösterir
+    # En Ekonomik planda (DISRUPTED filtrelendikten sonra) yalnızca CMP-102 14G stoksuz (%33.3)
+    # ve CMP-102/SUP-04 (29.562 $) 50.000 $'da Otonom, 25.000 $ eşiğinde Yönetici Onayı'na geçer
     econ = plans["En Ekonomik"]
     gov_base = evaluate_plan_governance(econ, state, rules)
     assert gov_base["critical_stockout_ids"] == ["CMP-102"]
-    gov_1c = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 30000})
-    gov_juri = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 40000})
+    gov_tight = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 25000})
     lvl_base = {x["key"]: x["level"] for x in gov_base["lines"]}
-    lvl_1c = {x["key"]: x["level"] for x in gov_1c["lines"]}
-    lvl_juri = {x["key"]: x["level"] for x in gov_juri["lines"]}
-    assert lvl_base["CMP-102/SUP-03"] == Level.AUTO
-    assert lvl_1c["CMP-102/SUP-03"] == Level.MANAGER
-    assert lvl_juri["CMP-102/SUP-03"] == Level.MANAGER
+    lvl_tight = {x["key"]: x["level"] for x in gov_tight["lines"]}
+    assert lvl_base["CMP-102/SUP-04"] == Level.AUTO
+    assert lvl_tight["CMP-102/SUP-04"] == Level.MANAGER

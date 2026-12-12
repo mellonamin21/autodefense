@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from engine.audit import AuditLog
+from engine.audit import UI_HUMAN_ROLES, AuditLog
 from engine.governance import LEVEL_LABELS, Level, component_status, evaluate_plan_governance, usd
 from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.loader import SYNTHETIC_NOTICE, is_synthetic_dataset
@@ -343,12 +343,17 @@ def render_ybs_dashboard(
     # 5. İnsan-Döngüde Onay, Gerekçeli Override ve 30 dk Otonom Geri Alma
     st.markdown("**İnsan-Döngüde Onay, Gerekçeli Override ve Denetim İzi**")
     st.caption(
-        "Güvenlik kuralı: Yalnızca **Seviye 0 (Otonom)** siparişler otonom yürütülebilir; "
-        "Seviye 1 ve Seviye 2 siparişlerde otonom yürütme hem motor hem arayüz tarafından engellenir."
+        "Güvenlik kuralı: Yalnızca **Plan Kapısı Seviye 0** ve **satır Seviye 0** iken otonom "
+        "yürütme yapılabilir; Seviye 1/2 siparişlerde veya kilitli plan kapısında insan onayı zorunludur."
     )
 
     auto_lines = gov["queue"][Level.AUTO]
-    if auto_lines and st.button(
+    if gov["plan_level"] != Level.AUTO:
+        st.warning(
+            f"Plan Kapısı **{gov['plan_label']}** olduğu için Seviye 0 satırların otonom yürütülmesi "
+            "kilitlidir; önce plan düzeyi insan onayı gerekir."
+        )
+    elif auto_lines and st.button(
         f"Tüm Seviye 0 Otonom Satırları Yürüt ve Logla ({len(auto_lines)} satır)",
         key="ybs_batch_auto",
     ):
@@ -357,6 +362,7 @@ def render_ybs_dashboard(
                 item["key"],
                 f"{plan.get('name', 'Plan')} — {usd(item['amount'])}",
                 level=item["level"],
+                plan_level=gov["plan_level"],
             )
         st.success(f"{len(auto_lines)} otonom sipariş denetim izine işlendi.")
         st.rerun()
@@ -374,7 +380,7 @@ def render_ybs_dashboard(
             ],
         )
         target = f2.selectbox("Hedef Sipariş", line_keys)
-        actor = f3.text_input("Karar Veren Rol", value="Tedarik Yöneticisi")
+        actor = f3.selectbox("Karar Veren Rol", list(UI_HUMAN_ROLES))
         detail = st.text_input("İşlem Detayı", value=f"{plan.get('name', 'Plan')} üzerinden işlem")
         reason = st.text_input(
             "Gerekçe (Override ve Geri Alma için zorunlu)",
@@ -386,7 +392,7 @@ def render_ybs_dashboard(
         line_lvl = next((x["level"] for x in gov["lines"] if x["key"] == target), gov["plan_level"])
         try:
             if action.startswith("Otonom Yürüt"):
-                log.auto_execute(target, detail, level=line_lvl)
+                log.auto_execute(target, detail, level=line_lvl, plan_level=gov["plan_level"])
             elif action.startswith("Yönetici"):
                 log.approve(target, actor, line_lvl, detail)
             elif action.startswith("Manuel Override"):
