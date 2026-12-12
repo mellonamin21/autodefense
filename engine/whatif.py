@@ -28,14 +28,20 @@ def apply_scenario_changes(
     rules: dict[str, Any],
     changes: dict[str, Any],
 ) -> None:
-    """Nokta yollu senaryo değişikliklerini (changes) state ve rules üzerine uygular."""
+    """Nokta yollu senaryo değişikliklerini (changes) state ve rules üzerine uygular.
+
+    Bilinmeyen bileşen/tedarikçi/yetkinlik ID'leri veya geçersiz yollar sessizce atlanmaz,
+    KeyError veya ValueError fırlatır.
+    """
     comp_by_id = {c["id"]: c for c in state.get("components", [])}
     sup_by_id = {s["id"]: s for s in state.get("suppliers", [])}
 
     for path, value in changes.items():
+        if not isinstance(path, str) or "." not in path:
+            raise ValueError(f"Geçersiz değişiklik yolu (nokta ayracı gerekli): {path!r}")
         head, *rest = path.split(".")
-        if not rest:
-            continue
+        if not head or any(not part for part in rest):
+            raise ValueError(f"Geçersiz değişiklik yolu: {path!r}")
 
         if head == "governance_rules":
             field = rest[-1]
@@ -54,13 +60,19 @@ def apply_scenario_changes(
         elif head in comp_by_id:
             node: Any = comp_by_id[head]
             for key in rest[:-1]:
+                if not isinstance(node, dict) or key not in node:
+                    raise KeyError(f"Bileşen yolu bulunamadı: {path}")
                 node = node[key]
             node[rest[-1]] = value
         elif head in sup_by_id:
             node = sup_by_id[head]
             for key in rest[:-1]:
+                if not isinstance(node, dict) or key not in node:
+                    raise KeyError(f"Tedarikçi yolu bulunamadı: {path}")
                 node = node[key]
             node[rest[-1]] = value
+        else:
+            raise KeyError(f"Bilinmeyen senaryo hedef ID'si: {head!r} (yol: {path!r})")
 
     # Etkilenen tedarikçi listesini güncel status alanıyla senkron tut
     if "disruption_event" in state:

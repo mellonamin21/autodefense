@@ -18,6 +18,7 @@ from engine.loader import (
 )
 from engine.plans import build_all_plans
 from engine.whatif import PRESETS, apply_scenario_changes
+from engine.ybs_rules import resolve_ybs_rules
 from ui.ybs_views import render_ybs_dashboard
 
 ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
@@ -326,13 +327,7 @@ with sb.expander("Seçilen tedarikçi parametreleri"):
         sup_edits.setdefault(sel_sid, {})["status"] = new_status
         sel_s["status"] = new_status
     if changed_sup:
-        # Çarpan değişikliği baz tedarikçi kapasite/fiyatından yeniden uygulanır
-        orig_s = next((x for x in base["suppliers"] if x["id"] == sel_sid), None)
-        if orig_s:
-            for cid, cap in sel_s["capabilities"].items():
-                if cid in orig_s["capabilities"]:
-                    cap["max_capacity"] = int(round(orig_s["capabilities"][cid]["max_capacity"] * new_cap_mult / 100))
-                    cap["unit_cost"] = round(orig_s["capabilities"][cid]["unit_cost"] * new_cost_mult / 100, 2)
+        st.rerun()
     if sup_edits:
         st.caption("Düzenlenen tedarikçiler: " + ", ".join(sorted(sup_edits.keys())))
 
@@ -362,6 +357,12 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         "Toplam acil bütçe ($)", 0, max_budget_hi, int(rules["total_budget"]), "rule_total_budget", step=10000
     )
 
+try:
+    resolve_ybs_rules(rules, state)
+except ValueError as err:
+    st.error(f"YBS yetki eşiklerinde tutarsızlık var — lütfen kenar çubuğundan düzeltin: {err}")
+    st.stop()
+
 baseline = {p["name"]: p for p in build_all_plans(clone(base), dict(base_rules), include_transit)}
 
 # 3. Filtrelenebilir ve aranabilir darboğaz tablosu
@@ -378,9 +379,9 @@ df_rows = pd.DataFrame(rows)
 if q_comp.strip():
     ql = q_comp.strip().lower()
     df_rows = df_rows[
-        df_rows["Bileşen"].str.lower().str.contains(ql)
-        | df_rows["Ad"].str.lower().str.contains(ql)
-        | df_rows["Kategori"].str.lower().str.contains(ql)
+        df_rows["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
+        | df_rows["Ad"].str.lower().str.contains(ql, regex=False, na=False)
+        | df_rows["Kategori"].str.lower().str.contains(ql, regex=False, na=False)
     ]
 if f_status:
     df_rows = df_rows[df_rows["Durum"].isin(f_status)]
@@ -416,9 +417,9 @@ with st.expander(f"Tedarikçi havuzu ({len(state['suppliers'])} tedarikçi — a
     if q_sup.strip():
         ql = q_sup.strip().lower()
         sup_df = sup_df[
-            sup_df["Tedarikçi"].str.lower().str.contains(ql)
-            | sup_df["Ad"].str.lower().str.contains(ql)
-            | sup_df["Bölge"].str.lower().str.contains(ql)
+            sup_df["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
+            | sup_df["Ad"].str.lower().str.contains(ql, regex=False, na=False)
+            | sup_df["Bölge"].str.lower().str.contains(ql, regex=False, na=False)
         ]
     if f_modes:
         sup_df = sup_df[sup_df["Mod"].isin(f_modes)]
@@ -446,11 +447,27 @@ for col, p in zip(cols, plans):
         st.metric("Ağırlıklı rota riski", f"{p['risk']:.2f}")
         st.metric("14G karşılanamayan (adet)", p["unmet_total"])
 
-st.caption(
-    "Not: 'En Ekonomik' plan 14 günlük tam maliyette daha ucuz olduğu için aynı bütçe tavanında "
-    "daha fazla gün/adet kapsar; bu yüzden bütçe içi harcaması 'Dengeli'den hafifçe yüksek görünürken "
-    "14 günlük gerçek tükenme cezası ve karşılanamayan adedi daha düşüktür."
-)
+plan_by_name = {pl["name"]: pl for pl in plans}
+econ_p = plan_by_name.get("En Ekonomik")
+bal_p = plan_by_name.get("Dengeli (önerilen)")
+if econ_p and bal_p:
+    if (
+        econ_p["unconstrained_spend"] < bal_p["unconstrained_spend"]
+        and econ_p["penalty_total"] <= bal_p["penalty_total"]
+        and econ_p["unmet_total"] <= bal_p["unmet_total"]
+    ):
+        st.caption(
+            f"Not: 'En Ekonomik' plan 14G tam maliyette daha ucuz olduğu için "
+            f"({econ_p['unconstrained_spend']:,.0f} $ vs {bal_p['unconstrained_spend']:,.0f} $) "
+            f"aynı bütçe tavanında daha fazla gün/adet kapsar; bu senaryoda 14G cezası "
+            f"({econ_p['penalty_total']:,.0f} $ vs {bal_p['penalty_total']:,.0f} $) daha düşüktür."
+        )
+    elif econ_p["penalty_total"] > bal_p["penalty_total"] or econ_p["unmet_total"] > bal_p["unmet_total"]:
+        st.caption(
+            f"Not: Bu senaryoda 'En Ekonomik' plan sıralamada gecikme cezasını hariç tuttuğu için "
+            f"14G cezası ({econ_p['penalty_total']:,.0f} $) 'Dengeli' plandan ({bal_p['penalty_total']:,.0f} $) "
+            f"yüksek çıkmaktadır; hız/ceza takası için 'Dengeli' planı inceleyin."
+        )
 
 names = [p["name"] for p in plans]
 choice = st.selectbox("Ayrıntısı görülecek plan", names, index=names.index("Dengeli (önerilen)"))
@@ -528,9 +545,9 @@ if p["lines"]:
     if q_alloc.strip():
         ql = q_alloc.strip().lower()
         df_alloc = df_alloc[
-            df_alloc["Bileşen"].str.lower().str.contains(ql)
-            | df_alloc["Tedarikçi"].str.lower().str.contains(ql)
-            | df_alloc["Mod"].str.lower().str.contains(ql)
+            df_alloc["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
+            | df_alloc["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
+            | df_alloc["Mod"].str.lower().str.contains(ql, regex=False, na=False)
         ]
     st.dataframe(df_alloc, width="stretch")
 else:

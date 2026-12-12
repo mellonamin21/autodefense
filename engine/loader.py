@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 from pathlib import Path
 
 ORIGINAL_DATA_PATH = "data/senaryo-1-tedarik-verisi.json"
@@ -8,9 +9,78 @@ SYNTHETIC_SCENARIOS_PATH = "data/synthetic/senaryolar.json"
 SYNTHETIC_NOTICE = "Sentetik veri: test amaçlıdır, gerçek dünya doğruluğunu kanıtlamaz."
 
 
+def _require_number(val, field: str, *, allow_zero: bool = True) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise TypeError(f"{field} sayısal olmalıdır (bulunan: {type(val).__name__}).")
+    num = float(val)
+    if not math.isfinite(num):
+        raise ValueError(f"{field} sonlu bir sayı olmalıdır.")
+    if allow_zero and num < 0:
+        raise ValueError(f"{field} negatif olamaz (bulunan: {num}).")
+    if not allow_zero and num <= 0:
+        raise ValueError(f"{field} pozitif olmalıdır (bulunan: {num}).")
+    return num
+
+
+def validate_state(state: dict) -> dict:
+    """Yüklenen senaryo JSON verisinin tip, boşluk ve aralık kurallarını doğrular."""
+    if not isinstance(state, dict):
+        raise TypeError("Senaryo verisi bir JSON nesnesi (dict) olmalıdır.")
+    for key in ("components", "suppliers", "governance_rules"):
+        if key not in state:
+            raise ValueError(f"Senaryo verisinde zorunlu alan eksik: '{key}'.")
+    if not isinstance(state["components"], list) or not state["components"]:
+        raise ValueError("components alanı boş olmayan bir liste olmalıdır.")
+    if not isinstance(state["suppliers"], list):
+        raise ValueError("suppliers alanı bir liste olmalıdır.")
+    if not isinstance(state["governance_rules"], dict):
+        raise TypeError("governance_rules alanı bir sözlük olmalıdır.")
+
+    for c in state["components"]:
+        if not isinstance(c, dict):
+            raise TypeError("Her bileşen kaydı sözlük olmalıdır.")
+        cid = c.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise ValueError("Bileşen 'id' alanı boş olmayan metin olmalıdır.")
+        if not isinstance(c.get("name"), str) or not c["name"].strip():
+            raise ValueError(f"{cid}: 'name' alanı boş olmayan metin olmalıdır.")
+        _require_number(c.get("current_stock"), f"{cid}.current_stock", allow_zero=True)
+        _require_number(c.get("daily_consumption"), f"{cid}.daily_consumption", allow_zero=False)
+        _require_number(c.get("target_coverage_days"), f"{cid}.target_coverage_days", allow_zero=False)
+        _require_number(c.get("daily_stockout_penalty_usd"), f"{cid}.daily_stockout_penalty_usd", allow_zero=True)
+
+    for s in state["suppliers"]:
+        if not isinstance(s, dict):
+            raise TypeError("Her tedarikçi kaydı sözlük olmalıdır.")
+        sid = s.get("id")
+        if not isinstance(sid, str) or not sid.strip():
+            raise ValueError("Tedarikçi 'id' alanı boş olmayan metin olmalıdır.")
+        if not isinstance(s.get("name"), str) or not s["name"].strip():
+            raise ValueError(f"{sid}: 'name' alanı boş olmayan metin olmalıdır.")
+        _require_number(s.get("lead_time_days"), f"{sid}.lead_time_days", allow_zero=False)
+        rel = _require_number(s.get("reliability_score"), f"{sid}.reliability_score", allow_zero=True)
+        risk = _require_number(s.get("route_disruption_risk"), f"{sid}.route_disruption_risk", allow_zero=True)
+        if rel > 1.0:
+            raise ValueError(f"{sid}.reliability_score 0..1 aralığında olmalıdır (bulunan: {rel}).")
+        if risk > 1.0:
+            raise ValueError(f"{sid}.route_disruption_risk 0..1 aralığında olmalıdır (bulunan: {risk}).")
+        _require_number(s.get("fixed_shipping_cost_usd"), f"{sid}.fixed_shipping_cost_usd", allow_zero=True)
+        caps = s.get("capabilities")
+        if not isinstance(caps, dict):
+            raise TypeError(f"{sid}.capabilities bir sözlük olmalıdır.")
+        for cid, cap in caps.items():
+            if not isinstance(cap, dict):
+                raise TypeError(f"{sid}.capabilities.{cid} bir sözlük olmalıdır.")
+            _require_number(cap.get("unit_cost"), f"{sid}.capabilities.{cid}.unit_cost", allow_zero=False)
+            _require_number(cap.get("max_capacity"), f"{sid}.capabilities.{cid}.max_capacity", allow_zero=True)
+
+    return state
+
+
 def load_state(path=ORIGINAL_DATA_PATH):
     with open(Path(path), encoding="utf-8") as f:
-        return json.load(f)
+        data = json.load(f)
+    return validate_state(data)
 
 
 def clone(state):
@@ -30,15 +100,18 @@ def load_scenarios(path=SYNTHETIC_SCENARIOS_PATH):
         return []
     with open(p, encoding="utf-8") as f:
         data = json.load(f)
-    return data.get("scenarios", data if isinstance(data, list) else [])
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        scenarios = data.get("scenarios", [])
+        if not isinstance(scenarios, list):
+            raise ValueError("Senaryo JSON dosyasında 'scenarios' alanı liste olmalıdır.")
+        return scenarios
+    raise ValueError("Senaryo JSON dosyası liste veya sözlük olmalıdır.")
 
 
 def load_rules(state, path="rules/rules.json"):
-    """Önce rules/rules.json tabanını yükler, ardından state['governance_rules'] üzerine yazar.
-
-    Böylece orijinal veriyle sonuç birebir aynı kalırken, sentetik veri ve bütçe/eşik
-    senaryolarındaki özel eşikler sabit rules.json değerleriyle ezilmez.
-    """
+    """Önce rules/rules.json tabanını yükler, ardından state['governance_rules'] üzerine yazar."""
     rules = {"max_risk_manager": 0.55}
     p = Path(path)
     if p.exists():

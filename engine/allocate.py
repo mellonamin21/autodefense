@@ -30,6 +30,8 @@ def allocate_component(c, need, suppliers, weights, use_penalty=True):
     wc, wt, wr = weights
     cands = []
     for s in suppliers:
+        if s.get("status") == "DISRUPTED":
+            continue
         cap = s["capabilities"].get(c["id"])
         if not cap or cap["max_capacity"] <= 0:
             continue
