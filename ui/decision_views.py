@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from typing import Any
 
@@ -50,6 +52,66 @@ def _sim_now() -> datetime:
 
 def _delta_usd(val: float) -> str:
     return f"{val:+,.0f}".replace(",", ".") + " $"
+
+
+def _canonicalize_for_sig(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return _canonicalize_for_sig(asdict(value))
+    if isinstance(value, dict):
+        return {
+            str(k): _canonicalize_for_sig(v)
+            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonicalize_for_sig(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        items = [_canonicalize_for_sig(v) for v in value]
+        return sorted(
+            items,
+            key=lambda x: json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        )
+    if isinstance(value, float):
+        return 0.0 if value == 0.0 else value
+    if isinstance(value, (str, int, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def compute_plan_signature(
+    plan: dict[str, Any],
+    scenario_id: Any,
+    r_obj: Any,
+    include_transit: bool,
+) -> str:
+    """Plan sözlüğünün tamamı ile senaryo/yönetişim bağlamından deterministik SHA-256 imzası üretir."""
+    payload = {
+        "plan": _canonicalize_for_sig(plan),
+        "scenario_id": scenario_id,
+        "rules": {
+            "auto_limit": float(r_obj.auto_limit),
+            "manager_limit": float(r_obj.manager_limit),
+            "max_risk_auto": float(r_obj.max_risk_auto),
+            "max_risk_manager": float(r_obj.max_risk_manager),
+            "max_overrun_pct": float(r_obj.max_overrun_pct),
+            "total_budget": float(r_obj.total_budget),
+        },
+        "include_transit": bool(include_transit),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def active_audit_log_view(audit_log: AuditLog, epoch_idx: int) -> AuditLog:
+    """Denetim izini silmeden yalnızca son plan sıfırlamasından sonraki kararları görünür kılar."""
+    if epoch_idx <= 0:
+        return audit_log
+    view = AuditLog(
+        requires_reason=audit_log.requires_reason,
+        revert_window_min=int(audit_log.revert_window.total_seconds() // 60),
+        clock=audit_log._clock,
+    )
+    view.entries = list(audit_log.entries[epoch_idx:])
+    return view
 
 
 @st.cache_data(show_spinner=False)
@@ -158,28 +220,8 @@ def render_decision_support_suite(
         st.success(ds_flash)
 
     r = resolve_ybs_rules(rules, state)
-    rule_sig = (
-        r.auto_limit,
-        r.manager_limit,
-        r.max_risk_auto,
-        r.max_risk_manager,
-        r.max_overrun_pct,
-        r.total_budget,
-        include_transit,
-    )
     if session is None:
-        plan_sig = (
-            plan.get("name"),
-            round(float(plan.get("spend", 0.0)), 2),
-            tuple(
-                sorted(
-                    (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
-                    for l in plan.get("lines", [])
-                )
-            ),
-            state.get("scenario_id"),
-            rule_sig,
-        )
+        plan_sig = compute_plan_signature(plan, state.get("scenario_id"), r, include_transit)
         if st.session_state.get("ds_plan_sig") != plan_sig or "ds_session" not in st.session_state:
             st.session_state["ds_plan_sig"] = plan_sig
             st.session_state["ds_session"] = PlanSession(active_plan=plan)
@@ -198,17 +240,7 @@ def render_decision_support_suite(
 
     active_plan = session.active_plan
     if workflow is None:
-        wf_sig = (
-            active_plan.get("name"),
-            tuple(
-                sorted(
-                    (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
-                    for l in active_plan.get("lines", [])
-                )
-            ),
-            state.get("scenario_id"),
-            rule_sig,
-        )
+        wf_sig = compute_plan_signature(active_plan, state.get("scenario_id"), r, include_transit)
         if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
             st.session_state["ds_wf_sig"] = wf_sig
             st.session_state["ds_workflow"] = ApprovalWorkflow(active_plan, state, r, clock=_sim_now)
@@ -226,8 +258,9 @@ def render_decision_support_suite(
             clock=_sim_now,
         )
     )
+    epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
     if sla_snaps is None:
-        wf.sync_from_audit_log(log)
+        wf.sync_from_audit_log(active_audit_log_view(log, epoch_idx))
         sla_snaps = wf.check_slas(audit_log=log)
     gov = evaluate_plan_governance(active_plan, state, r)
     prio_order = {item.target_id: idx for idx, item in enumerate(wf.prioritized_queue())}
@@ -338,6 +371,9 @@ def render_decision_support_suite(
                         refreshed = preview_override(active_plan, state, rules, refreshed_req, audit_log=log)
                         commit_override(session, refreshed, state, rules, log)
                         st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
+                        st.session_state["ds_wf_sig"] = compute_plan_signature(
+                            session.active_plan, state.get("scenario_id"), r, include_transit
+                        )
                         st.session_state["ds_override_preview"] = None
                         st.session_state["ds_flash_success"] = "Override atomik olarak uygulandı ve denetim izine kaydedildi."
                         st.rerun()
@@ -358,7 +394,7 @@ def render_decision_support_suite(
             if len(visible_lines) > 12:
                 st.caption(f"İlk 12 satır gösteriliyor (eşleşen: {len(visible_lines)} / toplam {len(lines)} satır). Arama kutusuyla diğer satırlara erişebilirsiniz.")
             log_approved = {
-                k for k, e in log.latest_decision_by_target().items() if e.action == APPROVE
+                k for k, e in active_audit_log_view(log, epoch_idx).latest_decision_by_target().items() if e.action == APPROVE
             }
             approved_set = set(st.session_state.get("ds_approved_keys", set())) | log_approved
             gov_amount_map = {item["key"]: float(item["amount"]) for item in gov.get("lines", [])}
@@ -412,6 +448,9 @@ def render_decision_support_suite(
                             cid, sid = rk.split("/", 1)
                             st.session_state["ds_excluded_pairs"].add((cid, sid))
                         st.session_state["ds_workflow"] = ApprovalWorkflow(session.active_plan, state, r, clock=_sim_now)
+                        st.session_state["ds_wf_sig"] = compute_plan_signature(
+                            session.active_plan, state.get("scenario_id"), r, include_transit
+                        )
                         st.session_state["ds_replan_preview"] = None
                         st.session_state["ds_flash_success"] = "Kısmi onay/ret uygulandı ve kalan talep yeniden planlandı."
                         st.rerun()
