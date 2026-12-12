@@ -441,3 +441,14 @@ def test_app_backup_panel_negative_cost_note_and_synthetic_summary_expander():
     detail_expanders = [e for e in at.expander if "Tedarikçi bazlı bütçe aşımı detayları" in e.label]
     assert len(detail_expanders) == 1
     assert detail_expanders[0].proto.expanded is False
+
+
+def test_backup_plan_zero_budget_omits_zero_percent_overrun():
+    """Bütçe tavanı 0 $ iken bütçe aşımı uyarısında '+%0.0' / '+%0,0' yazmamalı."""
+    state, rules, plan = _en_ekonomik_plan()
+    rep = build_backup_plan(plan, state, {**rules, "total_budget": 0.0})
+    assert rep.budget_warnings
+    for warn in rep.budget_warnings:
+        assert "+%0" not in warn
+        assert "(0 $)" in warn
+        assert "aşar." in warn

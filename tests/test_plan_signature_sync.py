@@ -251,3 +251,84 @@ def test_compute_plan_signature_deterministic_and_full_plan_sensitive():
     )
     sig_comp = compute_plan_signature(mutated_comp, state.get("scenario_id"), r_obj, False)
     assert sig_comp != sig1
+
+
+def test_plan_change_resets_ybs_queue_and_kpis_allows_reapproval_and_preserves_audit_history():
+    """Plan değişince YBS kuyruğu ve KPI sıfırlanır, aynı satır yeni planda tekrar onaylanabilir, tam geçmiş korunur."""
+    at = AppTest.from_file(APP_PATH, default_timeout=25).run()
+    assert not at.exception
+
+    # Dengeli planında otonom satırları (CMP-101/SUP-03, CMP-102/SUP-04) onayla
+    at.selectbox(key="selected_plan_name").set_value("Dengeli (önerilen)").run()
+    assert not at.exception
+    assert any(b.key == "ybs_batch_auto" for b in at.button)
+    at.button(key="ybs_batch_auto").click().run()
+    assert not at.exception
+
+    acc_after_approve = next(
+        m.value for m in at.metric if "Otonom Öneri Kabul Oranı" in m.label
+    )
+    assert acc_after_approve == "%100.0"
+    history_len_after_dengeli = len(at.session_state["ybs_audit_log"].entries)
+    assert history_len_after_dengeli == 3  # 1 TESPIT + 2 OTONOM
+
+    # En Ekonomik planına geç: CMP-102/SUP-04 yeni planda tekrar "Bekliyor" olmalı ve KPI sıfırlanmalı
+    at.selectbox(key="selected_plan_name").set_value("En Ekonomik").run()
+    assert not at.exception
+
+    acc_after_switch = next(
+        m.value for m in at.metric if "Otonom Öneri Kabul Oranı" in m.label
+    )
+    assert acc_after_switch == "—", f"Plan değişince KPI sıfırlanmalıydı: {acc_after_switch}"
+
+    queue_df = next(
+        df_el.value
+        for df_el in at.dataframe
+        if "Sipariş" in df_el.value.columns and "Durum" in df_el.value.columns
+    )
+    row_c102 = queue_df[queue_df["Sipariş"] == "CMP-102/SUP-04"]
+    assert not row_c102.empty
+    assert row_c102["Durum"].iloc[0] == "⏳ Bekliyor"
+    assert any(b.key == "ybs_batch_auto" for b in at.button)
+
+    # Aynı satır (CMP-102/SUP-04) yeni planda kilitlenmeden yeniden onaylanabilmeli
+    at.button(key="ybs_batch_auto").click().run()
+    assert not at.exception
+    assert not any("zaten mevcut" in e.value or "tekrar" in e.value for e in at.error)
+    assert any("denetim izine işlendi" in s.value for s in at.success)
+
+    # Tam denetim izi tablosu eski + yeni tüm geçmişi korumalı
+    full_log = at.session_state["ybs_audit_log"]
+    assert len(full_log.entries) > history_len_after_dengeli
+    c102_auto_entries = [
+        e for e in full_log.entries if e.target == "CMP-102/SUP-04" and e.action == "OTONOM"
+    ]
+    assert len(c102_auto_entries) == 2
+
+
+def test_audit_log_epoch_isolation_and_zero_budget_governance_texts():
+    """AuditLog epok izolasyonu ve bütçe 0 durumunda P-01/P-03 metinleri doğrulanır."""
+    from engine.audit import AuditLog
+    from engine.governance import Level, evaluate_plan_governance
+
+    log = AuditLog()
+    log.detect("Kriz")
+    log.auto_execute("CMP-102/SUP-04", "Plan 1", level=Level.AUTO)
+    with pytest.raises(ValueError, match="zaten mevcut"):
+        log.auto_execute("CMP-102/SUP-04", "Aynı epok tekrar", level=Level.AUTO)
+
+    # Yeni epok başladığında aynı satır yeniden yürütülebilir veya onaylanabilir, geçmiş korunur
+    new_epoch = len(log.entries)
+    log.epoch_idx = new_epoch
+    log.approve("CMP-102/SUP-04", "Tedarik Yöneticisi", Level.MANAGER, "Plan 2 onayı")
+    assert len(log.entries) == 3
+
+    # Bütçe 0 iken governance.py P-01/P-03 metinlerinde '%inf' yerine 'bütçe 0 $ (tavan aşımı)' yazmalı
+    state = load_state()
+    rules = {**load_rules(state), "total_budget": 0.0}
+    plan = next(p for p in build_all_plans(clone(state), dict(rules), False) if p["name"] == "En Ekonomik")
+    gov = evaluate_plan_governance(plan, state, rules)
+    p01_reasons = [txt for txt in gov["plan_reasons"] if txt.startswith("P-01:")]
+    assert p01_reasons
+    assert "bütçe 0 $ (tavan aşımı)" in p01_reasons[0]
+    assert "%inf" not in p01_reasons[0].lower()

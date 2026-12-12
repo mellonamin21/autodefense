@@ -78,6 +78,11 @@ class AuditLog:
         self.requires_reason = requires_reason
         self.revert_window = timedelta(minutes=revert_window_min)
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self.epoch_idx: int = 0
+
+    def _effective_epoch_idx(self, epoch_idx: int | None = None) -> int:
+        idx = self.epoch_idx if epoch_idx is None else int(epoch_idx)
+        return max(0, min(idx, len(self.entries)))
 
     def _validate_role(self, actor: str, level: int | Level) -> str:
         clean_actor = actor.strip()
@@ -92,12 +97,15 @@ class AuditLog:
             )
         return clean_actor
 
-    def _last_decision_event(self, target: str) -> AuditEntry | None:
+    def _last_decision_event(
+        self, target: str, *, epoch_idx: int | None = None
+    ) -> AuditEntry | None:
         clean_target = target.strip()
+        start = self._effective_epoch_idx(epoch_idx)
         return next(
             (
                 e
-                for e in reversed(self.entries)
+                for e in reversed(self.entries[start:])
                 if e.target == clean_target and e.action in (AUTO, APPROVE, OVERRIDE, REVERT)
             ),
             None,
@@ -140,6 +148,8 @@ class AuditLog:
         level: int | Level = Level.AUTO,
         auto_total: float | None = None,
         auto_limit: float | None = None,
+        *,
+        epoch_idx: int | None = None,
     ) -> AuditEntry:
         """Yalnızca Seviye 0 ve plandaki otonom satır toplamı otonom limiti aşmıyorsa yürütür."""
         if int(level) != int(Level.AUTO):
@@ -152,7 +162,7 @@ class AuditLog:
                 f"Plandaki otonom satırların toplamı ({auto_total:,.0f} $) otonom limiti "
                 f"({auto_limit:,.0f} $) aşıyor; insan onayı zorunludur."
             )
-        last = self._last_decision_event(target)
+        last = self._last_decision_event(target, epoch_idx=epoch_idx)
         if last is not None:
             if last.action == REVERT:
                 raise ValueError(
@@ -163,11 +173,19 @@ class AuditLog:
             )
         return self._add(AUTO, "Sistem", target, Level.AUTO, detail)
 
-    def approve(self, target: str, actor: str, level: int | Level, detail: str = "") -> AuditEntry:
+    def approve(
+        self,
+        target: str,
+        actor: str,
+        level: int | Level,
+        detail: str = "",
+        *,
+        epoch_idx: int | None = None,
+    ) -> AuditEntry:
         """Yetkili rol tarafından tek seferlik onay kaydı ekler (geri alınmış sipariş yeniden onaylanabilir)."""
         required_lvl = Level.MANAGER if int(level) == int(Level.AUTO) else Level(int(level))
         clean_actor = self._validate_role(actor, required_lvl)
-        last = self._last_decision_event(target)
+        last = self._last_decision_event(target, epoch_idx=epoch_idx)
         if last is not None and last.action in (AUTO, APPROVE, OVERRIDE):
             raise ValueError(
                 f"{target} için aktif karar zaten mevcut ({last.action}); tekrar onaylanamaz."
@@ -189,17 +207,25 @@ class AuditLog:
         clean_actor = self._validate_role(actor, required_lvl)
         return self._add(OVERRIDE, clean_actor, target, level, detail, reason)
 
-    def revert_auto(self, target: str, actor: str, reason: str) -> AuditEntry:
+    def revert_auto(
+        self,
+        target: str,
+        actor: str,
+        reason: str,
+        *,
+        epoch_idx: int | None = None,
+    ) -> AuditEntry:
         """Otonom siparişi geri alma penceresi içinde yetkili rol ve gerekçeyle iptal eder."""
         if not reason.strip():
             raise ValueError("Geri alma için gerekçe zorunludur.")
         clean_actor = self._validate_role(actor, Level.MANAGER)
 
         clean_target = target.strip()
+        start = self._effective_epoch_idx(epoch_idx)
         last_event = next(
             (
                 e
-                for e in reversed(self.entries)
+                for e in reversed(self.entries[start:])
                 if e.target == clean_target and e.action in (AUTO, REVERT)
             ),
             None,

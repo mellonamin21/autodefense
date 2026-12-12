@@ -196,11 +196,16 @@ def _format_supplier_budget_warning(
     )
     extra_sign = "+" if total_extra_goods_cost_usd >= -_EPS else "-"
     extra_part = f"ek mal bedeli {extra_sign}{usd(abs(total_extra_goods_cost_usd))}"
+    overrun_txt = (
+        f"+{usd(budget_overrun_usd)}"
+        if total_budget_usd <= _EPS
+        else f"+{usd(budget_overrun_usd)} (+%{budget_overrun_pct:.1f})"
+    )
     return (
         f"{dropped_supplier_id} ({dropped_supplier_name}) düşerse [{lines_txt}] için "
         f"tahmini harcama {usd(projected_spend_usd)} olur ({extra_part}, {ship_part}); "
         f"güncel bütçe tavanını ({usd(total_budget_usd)}) "
-        f"+{usd(budget_overrun_usd)} (+%{budget_overrun_pct:.1f}) aşar."
+        f"{overrun_txt} aşar."
     )
 
 
