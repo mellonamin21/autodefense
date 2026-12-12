@@ -24,6 +24,8 @@ Alarm Kuralı:
 
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import dataclass
 import math
 from enum import IntEnum
 from typing import Any
@@ -31,6 +33,39 @@ from typing import Any
 from .ybs_rules import YbsRules, resolve_ybs_rules
 
 _EPS = 1e-9
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierConcentration:
+    supplier_id: str
+    line_count: int
+    goods_total: float
+    fixed_shipping: float
+    total_commitment: float
+    share_pct: float
+    is_split: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentConcentration:
+    component_id: str
+    line_count: int
+    goods_total: float
+    total_commitment: float
+    share_pct: float
+    is_split: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ConcentrationReport:
+    suppliers: tuple[SupplierConcentration, ...]
+    components: tuple[ComponentConcentration, ...]
+    max_supplier_share_pct: float
+    supplier_hhi: float
+    max_component_share_pct: float
+    split_supplier_ids: tuple[str, ...]
+    split_component_ids: tuple[str, ...]
+    warnings: tuple[str, ...]
 
 
 class Level(IntEnum):
@@ -302,6 +337,103 @@ def evaluate_plan_governance(
     auto_lines_total = sum(item["amount"] for item in queue[Level.AUTO])
     auto_total_allowed = auto_lines_total <= r.auto_limit + _EPS
 
+    # Kümülatif yetki analizi (S-06 aynı tedarikçi, S-07 aynı bileşen, S-08 kümülatif otonom)
+    sup_map = {s["id"]: s for s in state.get("suppliers", [])}
+    by_supplier: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_component: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evaluated_lines:
+        item["cumulative_level"] = item["level"]
+        item["cumulative_reasons"] = list(item["reasons"])
+        by_supplier[item["supplier"]].append(item)
+        by_component[item["component"]].append(item)
+
+    cumulative_violations: list[dict[str, Any]] = []
+
+    def _raise_cum(item: dict[str, Any], new_lvl: Level, msg: str) -> None:
+        if new_lvl > Level.AUTO:
+            item["cumulative_reasons"] = [
+                x for x in item["cumulative_reasons"] if not x.startswith("S-00:")
+            ]
+        if msg not in item["cumulative_reasons"]:
+            item["cumulative_reasons"].append(msg)
+        if new_lvl > item["cumulative_level"]:
+            item["cumulative_level"] = new_lvl
+
+    if r.enforce_same_supplier_cumulative:
+        for sid, group in by_supplier.items():
+            if len(group) < 2:
+                continue
+            goods_sum = sum(x["goods_amount"] for x in group)
+            # Sabit nakliye tedarikçi başına yalnızca bir kez sayılır
+            ship_from_shares = sum(x["shipping_share"] for x in group)
+            ship_once = (
+                ship_from_shares
+                if ship_from_shares > _EPS
+                else float((sup_map.get(sid) or {}).get("fixed_shipping_cost_usd", 0.0))
+            )
+            sup_total = goods_sum + ship_once
+            if sup_total > r.manager_limit + _EPS:
+                msg = (
+                    f"S-06: aynı tedarikçi ({sid}) kümülatif taahhüdü {usd(sup_total)} "
+                    f"(sabit nakliye {usd(ship_once)} tek kez dahil, {len(group)} satır) > "
+                    f"yönetici limiti {usd(r.manager_limit)}"
+                )
+                for x in group:
+                    _raise_cum(x, Level.CRISIS, msg)
+                cumulative_violations.append({"code": "S-06", "scope": sid, "level": Level.CRISIS, "message": msg})
+            elif sup_total > r.auto_limit + _EPS:
+                msg = (
+                    f"S-06: aynı tedarikçi ({sid}) kümülatif taahhüdü {usd(sup_total)} "
+                    f"(sabit nakliye {usd(ship_once)} tek kez dahil, {len(group)} satır) > "
+                    f"otonom limit {usd(r.auto_limit)}"
+                )
+                for x in group:
+                    _raise_cum(x, Level.MANAGER, msg)
+                cumulative_violations.append({"code": "S-06", "scope": sid, "level": Level.MANAGER, "message": msg})
+
+    if r.enforce_same_component_cumulative:
+        for cid, group in by_component.items():
+            if len(group) < 2:
+                continue
+            comp_total = sum(x["amount"] for x in group)
+            if comp_total > r.manager_limit + _EPS:
+                msg = (
+                    f"S-07: aynı bileşen ({cid}) bölünmüş sipariş toplamı {usd(comp_total)} "
+                    f"({len(group)} satır) > yönetici limiti {usd(r.manager_limit)}"
+                )
+                for x in group:
+                    _raise_cum(x, Level.CRISIS, msg)
+                cumulative_violations.append({"code": "S-07", "scope": cid, "level": Level.CRISIS, "message": msg})
+            elif comp_total > r.auto_limit + _EPS:
+                msg = (
+                    f"S-07: aynı bileşen ({cid}) bölünmüş sipariş toplamı {usd(comp_total)} "
+                    f"({len(group)} satır) > otonom limit {usd(r.auto_limit)}"
+                )
+                for x in group:
+                    _raise_cum(x, Level.MANAGER, msg)
+                cumulative_violations.append({"code": "S-07", "scope": cid, "level": Level.MANAGER, "message": msg})
+
+    if r.enforce_total_auto_cumulative and not auto_total_allowed and len(queue[Level.AUTO]) >= 2:
+        lvl_s8 = Level.CRISIS if auto_lines_total > r.manager_limit + _EPS else Level.MANAGER
+        lim_lbl = (
+            f"yönetici limiti {usd(r.manager_limit)}"
+            if lvl_s8 == Level.CRISIS
+            else f"otonom limit {usd(r.auto_limit)}"
+        )
+        msg = (
+            f"S-08: plan genelinde kümülatif otonom taahhüt {usd(auto_lines_total)} "
+            f"({len(queue[Level.AUTO])} satır) > {lim_lbl}"
+        )
+        for x in queue[Level.AUTO]:
+            _raise_cum(x, lvl_s8, msg)
+        cumulative_violations.append({"code": "S-08", "scope": "PLAN_OTONOM", "level": lvl_s8, "message": msg})
+
+    for item in evaluated_lines:
+        item["cumulative_label"] = LEVEL_LABELS[item["cumulative_level"]]
+
+    cum_effective = max((plan_level, *(item["cumulative_level"] for item in evaluated_lines)))
+    concentration = analyze_concentration(evaluated_lines, state, r)
+
     return {
         "plan_level": plan_level,
         "plan_label": LEVEL_LABELS[plan_level],
@@ -310,6 +442,10 @@ def evaluate_plan_governance(
         "plan_reasons": plan_reasons,
         "effective_level": effective,
         "effective_label": LEVEL_LABELS[effective],
+        "cumulative_effective_level": cum_effective,
+        "cumulative_effective_label": LEVEL_LABELS[cum_effective],
+        "cumulative_violations": cumulative_violations,
+        "concentration": concentration,
         "budget_overrun_pct": over,
         "critical_stockout_ids": critical_stockout_ids,
         "trimmed_critical_ids": trimmed_critical_ids,
@@ -318,3 +454,99 @@ def evaluate_plan_governance(
         "lines": evaluated_lines,
         "queue": queue,
     }
+
+
+def analyze_concentration(
+    evaluated_lines: list[dict[str, Any]],
+    state: dict[str, Any],
+    rules: YbsRules | dict[str, Any] | None = None,
+) -> ConcentrationReport:
+    """Tedarikçi ve bileşen yoğunlaşması ile bölünmüş sipariş durumunu ölçer (nakliye tek sayılır)."""
+    r = resolve_ybs_rules(rules, state)
+    sup_map = {s["id"]: s for s in state.get("suppliers", [])}
+    by_sup: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_comp: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in evaluated_lines:
+        by_sup[item["supplier"]].append(item)
+        by_comp[item["component"]].append(item)
+
+    raw_sup: list[tuple[str, int, float, float]] = []
+    total_commit = 0.0
+    for sid, group in sorted(by_sup.items()):
+        goods = sum(float(x["goods_amount"]) for x in group)
+        ship_shares = sum(float(x["shipping_share"]) for x in group)
+        ship_once = (
+            ship_shares
+            if ship_shares > _EPS
+            else float((sup_map.get(sid) or {}).get("fixed_shipping_cost_usd", 0.0))
+        )
+        raw_sup.append((sid, len(group), goods, ship_once))
+        total_commit += goods + ship_once
+
+    sup_rows: list[SupplierConcentration] = []
+    split_sups: list[str] = []
+    warnings: list[str] = []
+    hhi = 0.0
+    for sid, cnt, goods, ship_once in raw_sup:
+        commit = goods + ship_once
+        share = (commit / total_commit * 100.0) if total_commit > _EPS else 0.0
+        hhi += share * share
+        is_split = cnt >= 2
+        if is_split:
+            split_sups.append(sid)
+        if share > r.supplier_concentration_warning_pct + _EPS and len(raw_sup) >= 2:
+            warnings.append(
+                f"Tedarikçi yoğunlaşması: {sid} toplam taahhüdün %{share:.1f}'ini oluşturuyor "
+                f"(eşik %{r.supplier_concentration_warning_pct:g})."
+            )
+        sup_rows.append(
+            SupplierConcentration(
+                supplier_id=sid,
+                line_count=cnt,
+                goods_total=round(goods, 2),
+                fixed_shipping=round(ship_once, 2),
+                total_commitment=round(commit, 2),
+                share_pct=round(share, 2),
+                is_split=is_split,
+            )
+        )
+
+    comp_rows: list[ComponentConcentration] = []
+    split_comps: list[str] = []
+    total_comp_amount = sum(float(x["amount"]) for x in evaluated_lines)
+    for cid, group in sorted(by_comp.items()):
+        goods = sum(float(x["goods_amount"]) for x in group)
+        commit = sum(float(x["amount"]) for x in group)
+        share = (commit / total_comp_amount * 100.0) if total_comp_amount > _EPS else 0.0
+        is_split = len(group) >= 2
+        if is_split:
+            split_comps.append(cid)
+        if share > r.component_concentration_warning_pct + _EPS and len(by_comp) >= 2:
+            warnings.append(
+                f"Bileşen bütçe yoğunlaşması: {cid} toplam harcamanın %{share:.1f}'ini oluşturuyor "
+                f"(eşik %{r.component_concentration_warning_pct:g})."
+            )
+        comp_rows.append(
+            ComponentConcentration(
+                component_id=cid,
+                line_count=len(group),
+                goods_total=round(goods, 2),
+                total_commitment=round(commit, 2),
+                share_pct=round(share, 2),
+                is_split=is_split,
+            )
+        )
+
+    sup_rows.sort(key=lambda x: x.total_commitment, reverse=True)
+    comp_rows.sort(key=lambda x: x.total_commitment, reverse=True)
+
+    return ConcentrationReport(
+        suppliers=tuple(sup_rows),
+        components=tuple(comp_rows),
+        max_supplier_share_pct=max((s.share_pct for s in sup_rows), default=0.0),
+        supplier_hhi=round(hhi, 1),
+        max_component_share_pct=max((c.share_pct for c in comp_rows), default=0.0),
+        split_supplier_ids=tuple(split_sups),
+        split_component_ids=tuple(split_comps),
+        warnings=tuple(warnings),
+    )

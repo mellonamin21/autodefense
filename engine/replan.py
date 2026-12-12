@@ -1,0 +1,250 @@
+"""engine/replan.py - Satır bazında kısmi onay, ret, bekletme ve kalan ihtiyacın yeniden planlanması."""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+from .allocate import allocate_component, compute_needs
+from .audit import AuditLog
+from .governance import Level, evaluate_plan_governance
+from .kpi import Kpi, compute_kpis
+from .override import PlanDiff, PlanSession, diff_plans, rebuild_plan_from_lines
+from .ybs_rules import resolve_ybs_rules
+
+PLAN_GATE_TARGET = "PLAN_KAPISI"
+
+
+class LineAction(str, Enum):
+    ONAYLA = "ONAYLA"
+    REDDET = "REDDET"
+    BEKLET = "BEKLET"
+
+
+@dataclass(frozen=True, slots=True)
+class LineDecision:
+    line_key: str
+    action: LineAction
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReplanPreview:
+    before_snapshot: dict[str, Any]
+    after_plan: dict[str, Any]
+    after_gov: dict[str, Any]
+    diff: PlanDiff
+    decisions: tuple[LineDecision, ...]
+    approved_keys: tuple[str, ...]
+    rejected_keys: tuple[str, ...]
+    pending_keys: tuple[str, ...]
+    newly_created_keys: tuple[str, ...]
+    required_approvals: tuple[tuple[str, Level], ...]
+    approved_line_warnings: tuple[str, ...]
+    committed: bool = False
+
+
+def preview_partial_replan(
+    active_plan: dict[str, Any],
+    decisions: list[LineDecision] | tuple[LineDecision, ...],
+    state: dict[str, Any],
+    rules: dict[str, Any],
+    *,
+    previously_approved_keys: frozenset[str] | set[str] = frozenset(),
+    allow_approved_change: bool = False,
+    existing_excluded_pairs: frozenset[tuple[str, str]] = frozenset(),
+    include_transit: bool = False,
+) -> ReplanPreview:
+    """Satır bazında ONAYLA/REDDET/BEKLET kararlarını önizleyip kalan talebi yeniden planlar."""
+    snapshot = copy.deepcopy(active_plan)
+    r = resolve_ybs_rules(rules, state)
+    before_gov = evaluate_plan_governance(snapshot, state, r)
+    before_lvl_map = {x["key"]: x["cumulative_level"] for x in before_gov["lines"]}
+
+    by_key = {f"{l['component']}/{l['supplier']}": l for l in snapshot.get("lines", [])}
+    dec_map: dict[str, LineDecision] = {}
+    for dec in decisions:
+        if dec.line_key not in by_key:
+            raise ValueError(f"Karar verilen satır aktif planda bulunamadı: {dec.line_key}")
+        dec_map[dec.line_key] = dec
+
+    kept_lines: list[dict[str, Any]] = []
+    excluded_pairs: set[tuple[str, str]] = set(existing_excluded_pairs)
+    approved_keys: list[str] = []
+    rejected_keys: list[str] = []
+    pending_keys: list[str] = []
+    normalized_decisions: list[LineDecision] = []
+
+    for ln in snapshot.get("lines", []):
+        key = f"{ln['component']}/{ln['supplier']}"
+        dec = dec_map.get(key, LineDecision(key, LineAction.BEKLET))
+        if key in previously_approved_keys and dec.action == LineAction.REDDET and not allow_approved_change:
+            raise ValueError(
+                f"Onaylanmış sipariş ({key}) sessizce reddedilemez; açık override veya değişiklik onayı gerekir."
+            )
+        if dec.action == LineAction.REDDET and r.override_requires_reason and not dec.reason.strip():
+            raise ValueError(f"Satır reddi için gerekçe zorunludur: {key}")
+
+        normalized_decisions.append(dec)
+        if dec.action == LineAction.ONAYLA:
+            kept_lines.append(copy.deepcopy(ln))
+            approved_keys.append(key)
+        elif dec.action == LineAction.REDDET:
+            excluded_pairs.add((ln["component"], ln["supplier"]))
+            rejected_keys.append(key)
+        else:
+            kept_lines.append(copy.deepcopy(ln))
+            pending_keys.append(key)
+
+    # Reddedilen satırlardan doğan kalan talebi alternatif aktif tedarikçilere yeniden ata
+    cov_map = snapshot.get("coverage") or {c["id"]: c["target_coverage_days"] for c in state["components"]}
+    needs = compute_needs(state, cov_map, include_transit)
+    weights = tuple(snapshot.get("weights", (0.40, 0.30, 0.30)))
+    use_penalty = snapshot.get("name") != "En Ekonomik"
+
+    rejected_components = {cid for (cid, _) in excluded_pairs}
+    rebuilt_lines = list(kept_lines)
+
+    for c in state["components"]:
+        cid = c["id"]
+        if cid not in rejected_components:
+            continue
+        existing_qty = sum(int(l["qty"]) for l in rebuilt_lines if l["component"] == cid)
+        remaining_need = max(0, needs[cid] - existing_qty)
+        if remaining_need <= 0:
+            continue
+        used_or_blocked_sups = {
+            l["supplier"] for l in rebuilt_lines if l["component"] == cid
+        } | {sid for (ecid, sid) in excluded_pairs if ecid == cid}
+        avail_sups = [s for s in state["suppliers"] if s["id"] not in used_or_blocked_sups]
+        extra_allocs, _ = allocate_component(c, remaining_need, avail_sups, weights, use_penalty=use_penalty)
+        for a in extra_allocs:
+            rebuilt_lines.append({"component": cid, **a})
+
+    after_plan = rebuild_plan_from_lines(
+        rebuilt_lines,
+        state,
+        rules,
+        coverage=cov_map,
+        include_transit=include_transit,
+        plan_name=snapshot.get("name", "Dengeli (önerilen)"),
+        weights=weights,
+    )
+    after_gov = evaluate_plan_governance(after_plan, state, r)
+    plan_diff = diff_plans(snapshot, after_plan, state, rules, before_gov=before_gov, after_gov=after_gov)
+
+    existing_keys = set(approved_keys) | set(pending_keys)
+    newly_created = tuple(
+        item["key"] for item in after_gov["lines"] if item["key"] not in existing_keys
+    )
+
+    approved_set = set(approved_keys)
+    approved_warnings: list[str] = []
+    required_approvals: list[tuple[str, Level]] = []
+    for item in after_gov["lines"]:
+        key = item["key"]
+        lvl = item["cumulative_level"]
+        if key in approved_set:
+            prev_lvl = before_lvl_map.get(key, Level.AUTO)
+            if lvl > prev_lvl:
+                approved_warnings.append(
+                    f"Onaylanmış satır {key} yeniden planlama sonrası {prev_lvl.name} -> {lvl.name} "
+                    "seviyesine yükseldi; değişiklik onayı gerekir."
+                )
+                required_approvals.append((key, lvl))
+            continue
+        if lvl > Level.AUTO:
+            required_approvals.append((key, lvl))
+
+    if after_gov["plan_level"] > Level.AUTO:
+        required_approvals.append((PLAN_GATE_TARGET, after_gov["plan_level"]))
+
+    return ReplanPreview(
+        before_snapshot=snapshot,
+        after_plan=after_plan,
+        after_gov=after_gov,
+        diff=plan_diff,
+        decisions=tuple(normalized_decisions),
+        approved_keys=tuple(approved_keys),
+        rejected_keys=tuple(rejected_keys),
+        pending_keys=tuple(pending_keys),
+        newly_created_keys=newly_created,
+        required_approvals=tuple(required_approvals),
+        approved_line_warnings=tuple(approved_warnings),
+        committed=False,
+    )
+
+
+def commit_partial_replan(
+    session: PlanSession,
+    preview: ReplanPreview,
+    state: dict[str, Any],
+    rules: dict[str, Any],
+    audit_log: AuditLog,
+    *,
+    actor: str,
+) -> tuple[ReplanPreview, list[Kpi]]:
+    """Kısmi onay/ret/bekletme planını atomik uygular ve yetki/denetim kayıtlarını işler."""
+    r = resolve_ybs_rules(rules, state)
+    before_gov = evaluate_plan_governance(preview.before_snapshot, state, r)
+    before_map = {x["key"]: x for x in before_gov["lines"]}
+
+    backup_plan = copy.deepcopy(session.active_plan)
+    backup_hist_len = len(session.history)
+    backup_entries_len = len(audit_log.entries)
+
+    try:
+        for dec in preview.decisions:
+            item = before_map[dec.line_key]
+            lvl = item["cumulative_level"]
+            if dec.action == LineAction.ONAYLA:
+                audit_log.approve(
+                    dec.line_key,
+                    actor,
+                    lvl,
+                    detail=f"Kısmi onay ile sabitlendi ({item['qty']} adet)",
+                )
+            elif dec.action == LineAction.REDDET:
+                audit_log.reject(
+                    dec.line_key,
+                    actor,
+                    lvl,
+                    detail="Satır reddedildi; kalan talep yeniden planlandı",
+                    reason=dec.reason,
+                )
+            elif dec.action == LineAction.BEKLET and dec.reason.strip():
+                audit_log.hold(
+                    dec.line_key,
+                    actor,
+                    lvl,
+                    detail="Satır beklemeye alındı",
+                    reason=dec.reason,
+                )
+
+        session.history.append(backup_plan)
+        session.active_plan = copy.deepcopy(preview.after_plan)
+        after_gov = evaluate_plan_governance(session.active_plan, state, r)
+        kpis = compute_kpis(session.active_plan, state, audit_log, r, gov_result=after_gov)
+    except Exception:
+        session.active_plan = backup_plan
+        del session.history[backup_hist_len:]
+        del audit_log.entries[backup_entries_len:]
+        raise
+
+    committed = ReplanPreview(
+        before_snapshot=preview.before_snapshot,
+        after_plan=session.active_plan,
+        after_gov=after_gov,
+        diff=preview.diff,
+        decisions=preview.decisions,
+        approved_keys=preview.approved_keys,
+        rejected_keys=preview.rejected_keys,
+        pending_keys=preview.pending_keys,
+        newly_created_keys=preview.newly_created_keys,
+        required_approvals=preview.required_approvals,
+        approved_line_warnings=preview.approved_line_warnings,
+        committed=True,
+    )
+    return committed, kpis
