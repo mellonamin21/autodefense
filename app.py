@@ -130,6 +130,18 @@ msg = f'{ICON[a["level"]]} **{a["label"]}** | Onay mercii: {a["owner"]}'
 for r in a["reasons"]:
     st.write("• " + r)
 
+st.caption(f'Siparişler: {a["counts"][0]} otonom, {a["counts"][1]} yönetici onayı, '
+           f'{a["counts"][2]} kriz masası')
+st.markdown("**Sipariş bazında yetki (tedarikçi sevkiyatı başına)**")
+st.dataframe(pd.DataFrame([{
+    "Tedarikçi": o["supplier"],
+    "Bileşenler": ", ".join(o.get("components", [])),
+    "Tutar ($)": round(o["spend"]),
+    "Rota riski": o["risk"],
+    "Seviye": f'{ICON[o["level"]]} {o["level"]}',
+    "Gerekçe": "; ".join(o["reasons"]),
+} for o in a["orders"]]), width="stretch")
+
 st.markdown("**Önce / Sonra (başlangıç krizine göre)**")
 st.write(f'Yetki seviyesi: {ICON[b["authority"]["level"]]} {b["authority"]["label"]}  →  '
          f'{ICON[a["level"]]} {a["label"]}')

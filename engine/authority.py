@@ -5,28 +5,51 @@ LEVELS = {
 }
 
 
+def decide_order(o, rules):
+    r2 = []
+    if o["spend"] > rules["manager_limit"]:
+        r2.append(f'{o["supplier"]}: tutar {o["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $')
+    if o["risk"] > rules["max_risk_manager"]:
+        r2.append(f'{o["supplier"]}: risk {o["risk"]:.2f} > {rules["max_risk_manager"]}')
+    if r2:
+        return 2, r2
+    r1 = []
+    if o["spend"] > rules["auto_limit"]:
+        r1.append(f'{o["supplier"]}: tutar {o["spend"]:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $')
+    if o["risk"] > rules["max_risk_auto"]:
+        r1.append(f'{o["supplier"]}: risk {o["risk"]:.2f} > otonom risk eşiği {rules["max_risk_auto"]}')
+    if r1:
+        return 1, r1
+    return 0, [f'{o["supplier"]}: tutar ve risk otonom sınır içinde']
+
+
 def decide(plan, rules):
-    l2 = []
-    if plan["spend"] > rules["manager_limit"]:
-        l2.append(f'Tutar {plan["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $')
-    if plan["risk"] > rules["max_risk_manager"]:
-        l2.append(f'Risk {plan["risk"]:.2f} > {rules["max_risk_manager"]}')
+    orders = plan.get("orders") or [
+        {"supplier": "PLAN", "spend": plan["spend"], "risk": plan["risk"], "components": []}
+    ]
+    results = []
+    for o in orders:
+        lvl, rs = decide_order(o, rules)
+        results.append({**o, "level": lvl, "reasons": rs})
+
+    plan2 = []
     if plan["critical_issue"]:
-        l2.append("Kritik bileşende tükenme veya karşılanamayan miktar")
+        plan2.append("Kritik bileşende tükenme veya karşılanamayan miktar")
     if plan.get("budget_exceeded"):
-        l2.append(f'Toplam acil bütçe tavanı ({rules["total_budget"]:,.0f} $) aşıldı')
-    if l2:
-        return {"level": 2, "label": LEVELS[2][0], "owner": LEVELS[2][1], "reasons": l2}
-
-    l1 = []
-    if plan["spend"] > rules["auto_limit"]:
-        l1.append(f'Tutar {plan["spend"]:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $')
-    if plan["risk"] > rules["max_risk_auto"]:
-        l1.append(f'Risk {plan["risk"]:.2f} > otonom risk eşiği {rules["max_risk_auto"]}')
+        plan2.append(f'Toplam acil bütçe tavanı ({rules["total_budget"]:,.0f} $) aşıldı')
+    plan1 = []
     if plan.get("overrun_pct", 0) > rules["max_overrun_pct"]:
-        l1.append(f'Bütçe aşımı %{plan["overrun_pct"]:.1f} > %{rules["max_overrun_pct"]}')
-    if l1:
-        return {"level": 1, "label": LEVELS[1][0], "owner": LEVELS[1][1], "reasons": l1}
+        plan1.append(f'Bütçe aşımı %{plan["overrun_pct"]:.1f} > %{rules["max_overrun_pct"]}')
 
-    return {"level": 0, "label": LEVELS[0][0], "owner": LEVELS[0][1],
-            "reasons": ["Tutar, risk ve aşım eşiklerinin hepsi otonom sınır içinde"]}
+    level = max([r["level"] for r in results] + [2 if plan2 else 0, 1 if plan1 else 0])
+    reasons = list(plan2)
+    for r in results:
+        if r["level"] == level and level > 0:
+            reasons += r["reasons"]
+    if level == 1:
+        reasons += plan1
+    if level == 0:
+        reasons = ["Tüm siparişler otonom sınırlar içinde"]
+    counts = {i: sum(1 for r in results if r["level"] == i) for i in (0, 1, 2)}
+    return {"level": level, "label": LEVELS[level][0], "owner": LEVELS[level][1],
+            "reasons": reasons, "orders": results, "counts": counts}
