@@ -342,3 +342,40 @@ def test_kpi_bos_plan(scenario, rules):
     assert kpis["Otonom Sipariş Payı"].value is None
     assert kpis["Kriz Karar Süresi"].value is None
     assert kpis["Otonom Karar İsabeti"].value is None
+
+
+# ---------------------------------------------------------------------------
+# 7. Uçtan uca HSD + YBS entegrasyon testi
+# ---------------------------------------------------------------------------
+
+def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
+    from engine.loader import clone, load_rules, load_state
+    from engine.plans import build_all_plans
+
+    state = load_state()
+    rules = load_rules(state)
+    plans = {p["name"]: p for p in build_all_plans(clone(state), dict(rules), False)}
+
+    # Dengeli plan YBS yönetişim ve KPI katmanından hatasız geçer
+    bal = plans["Dengeli (önerilen)"]
+    gov = evaluate_plan_governance(bal, state, rules)
+    assert gov["lines"]
+    assert gov["critical_stockout_ids"] == []
+
+    log = AuditLog()
+    log.detect("DIS-PORT-01")
+    for item in gov["queue"][Level.AUTO]:
+        log.auto_execute(item["key"])
+    kpis = {k.name: k for k in compute_kpis(bal, state, log, rules, gov_result=gov)}
+    assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(0.0)
+    assert kpis["Kritik Stok Tükenme Oranı"].ok is True
+
+    # En Ekonomik planda CMP-102/SUP-03 (37.800 $ mal bedeli, 42.900 $ nakliye dahil)
+    # TEST-1C (30.000 $) ile Otonom -> Yönetici geçişini canlı gösterir
+    econ = plans["En Ekonomik"]
+    gov_base = evaluate_plan_governance(econ, state, rules)
+    gov_1c = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 30000})
+    lvl_base = {x["key"]: x["level"] for x in gov_base["lines"]}
+    lvl_1c = {x["key"]: x["level"] for x in gov_1c["lines"]}
+    assert lvl_base["CMP-102/SUP-03"] == Level.AUTO
+    assert lvl_1c["CMP-102/SUP-03"] == Level.MANAGER

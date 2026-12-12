@@ -4,6 +4,7 @@ from engine.loader import load_state, clone, load_rules
 from engine.inventory import analyze_components
 from engine.plans import build_all_plans
 from engine.whatif import PRESETS
+from ui.ybs_views import render_ybs_dashboard
 
 ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
 PREFIXES = ("cons_", "lead_", "capp_", "rule_")
@@ -132,7 +133,7 @@ for r in a["reasons"]:
 
 st.caption(f'Siparişler: {a["counts"][0]} otonom, {a["counts"][1]} yönetici onayı, '
            f'{a["counts"][2]} kriz masası')
-st.markdown("**Sipariş bazında yetki (tedarikçi sevkiyatı başına)**")
+st.markdown("**Sipariş bazında yetki (tedarikçi × bileşen satırı)**")
 st.dataframe(pd.DataFrame([{
     "Tedarikçi": o["supplier"],
     "Bileşenler": ", ".join(o.get("components", [])),
@@ -173,3 +174,5 @@ st.caption(
     f'Skor = {p["weights"][0]}×maliyet + {p["weights"][1]}×süre + {p["weights"][2]}×risk '
     f'(maliyet, gecikme cezası dahil etkin birim maliyettir).'
 )
+
+render_ybs_dashboard(p, state, rules)
