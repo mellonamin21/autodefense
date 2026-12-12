@@ -27,7 +27,11 @@ from engine.plans import _resolve_profiles, build_all_plans, plan_display_name, 
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
-from ui.decision_views import render_decision_support_suite
+from ui.decision_views import (
+    active_audit_log_view,
+    compute_plan_signature,
+    render_decision_support_suite,
+)
 from ui.hsd_views import (
     render_alternatives,
     render_bottleneck_alerts,
@@ -659,24 +663,25 @@ choice = st.selectbox(
 engine_plan = plans[names.index(choice)]
 
 # Kapalı döngü override / kısmi yeniden planlama oturumunu tüm panellerde tek kaynak olarak yönet
-base_plan_sig = (
-    engine_plan.get("name"),
-    tuple(
-        sorted(
-            (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
-            for l in engine_plan.get("lines", [])
-        )
-    ),
-    state.get("scenario_id"),
-    r_obj.auto_limit,
-    r_obj.manager_limit,
-    r_obj.max_risk_auto,
-    r_obj.max_risk_manager,
-    r_obj.max_overrun_pct,
-    r_obj.total_budget,
-    include_transit,
-)
-if st.session_state.get("ds_base_plan_sig") != base_plan_sig or "ds_session" not in st.session_state:
+base_plan_sig = compute_plan_signature(engine_plan, state.get("scenario_id"), r_obj, include_transit)
+prev_base_sig = st.session_state.get("ds_base_plan_sig")
+if prev_base_sig != base_plan_sig or "ds_session" not in st.session_state:
+    prev_session = st.session_state.get("ds_session")
+    prev_approved = bool(st.session_state.get("ds_approved_keys"))
+    prev_excluded = bool(st.session_state.get("ds_excluded_pairs"))
+    prev_history = bool(prev_session is not None and getattr(prev_session, "history", None))
+    prev_audit_log = st.session_state.get("ybs_audit_log")
+    prev_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+    prev_active_decisions = (
+        active_audit_log_view(prev_audit_log, prev_epoch_idx).latest_decision_by_target()
+        if prev_audit_log is not None
+        else {}
+    )
+    had_prior_work = bool(
+        prev_base_sig is not None
+        and (prev_approved or prev_excluded or prev_history or prev_active_decisions)
+    )
+
     st.session_state["ds_base_plan_sig"] = base_plan_sig
     st.session_state["ds_session"] = PlanSession(active_plan=clone(engine_plan))
     st.session_state["ds_override_preview"] = None
@@ -684,8 +689,18 @@ if st.session_state.get("ds_base_plan_sig") != base_plan_sig or "ds_session" not
     st.session_state["ds_approved_keys"] = set()
     st.session_state["ds_excluded_pairs"] = set()
     st.session_state["ds_clock_offset_min"] = 0
-    if "ds_workflow" in st.session_state:
-        del st.session_state["ds_workflow"]
+    st.session_state["ds_audit_epoch_idx"] = (
+        len(prev_audit_log.entries) if prev_audit_log is not None else 0
+    )
+    st.session_state.pop("ds_workflow", None)
+    st.session_state.pop("ds_wf_sig", None)
+    if had_prior_work:
+        st.session_state["ds_plan_reset_notice"] = (
+            "Baz motor planı değiştiği için eski onaylar, kısmi kararlar ve override oturumu sıfırlandı; "
+            "denetim izi kayıtları korunmaktadır."
+        )
+    else:
+        st.session_state.pop("ds_plan_reset_notice", None)
 
 session: PlanSession = st.session_state["ds_session"]
 p = session.active_plan
@@ -708,6 +723,10 @@ crisis_banner_slot.info(
     f"({cur_gov['plan_owner']}, SLA ≤ {cur_gov['plan_sla_min']} dk)"
 )
 
+reset_notice = st.session_state.pop("ds_plan_reset_notice", None)
+if reset_notice:
+    st.warning(reset_notice)
+
 if session.history:
     ob1, ob2 = st.columns([4, 1])
     ob1.info(
@@ -715,13 +734,17 @@ if session.history:
         "uygulandı (yukarıdaki 3 kart motorun baz planlarını, aşağıdaki tüm tablolar, grafikler ve KPI'lar güncel aktif planı gösterir)."
     )
     if ob2.button("Motor Planına Dön", key="ds_reset_to_engine"):
+        cur_audit_log = st.session_state.get("ybs_audit_log")
         st.session_state["ds_session"] = PlanSession(active_plan=clone(engine_plan))
         st.session_state["ds_override_preview"] = None
         st.session_state["ds_replan_preview"] = None
         st.session_state["ds_approved_keys"] = set()
         st.session_state["ds_excluded_pairs"] = set()
-        if "ds_workflow" in st.session_state:
-            del st.session_state["ds_workflow"]
+        st.session_state["ds_audit_epoch_idx"] = (
+            len(cur_audit_log.entries) if cur_audit_log is not None else 0
+        )
+        st.session_state.pop("ds_workflow", None)
+        st.session_state.pop("ds_wf_sig", None)
         st.rerun()
 
 active_disp = p.get("display_name", plan_display_name(choice))
@@ -837,28 +860,13 @@ render_live_impact(
 
 # SLA denetimini YBS Denetim İzi çizilmeden önce çalıştır (1-rerun gecikmesini önler)
 audit_log_shared = _get_audit_log(state, r_obj)
-wf_sig = (
-    p.get("name"),
-    tuple(
-        sorted(
-            (l["component"], l["supplier"], int(l["qty"]), round(float(l["unit_cost"]), 4))
-            for l in p.get("lines", [])
-        )
-    ),
-    state.get("scenario_id"),
-    r_obj.auto_limit,
-    r_obj.manager_limit,
-    r_obj.max_risk_auto,
-    r_obj.max_risk_manager,
-    r_obj.max_overrun_pct,
-    r_obj.total_budget,
-    include_transit,
-)
+wf_sig = compute_plan_signature(p, state.get("scenario_id"), r_obj, include_transit)
 if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
     st.session_state["ds_wf_sig"] = wf_sig
     st.session_state["ds_workflow"] = ApprovalWorkflow(p, state, r_obj, clock=_sim_now)
 wf_shared: ApprovalWorkflow = st.session_state["ds_workflow"]
-wf_shared.sync_from_audit_log(audit_log_shared)
+audit_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+wf_shared.sync_from_audit_log(active_audit_log_view(audit_log_shared, audit_epoch_idx))
 sla_snaps_shared = wf_shared.check_slas(audit_log=audit_log_shared)
 
 render_ybs_dashboard(
