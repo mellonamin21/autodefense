@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from typing import Any
 
 from .allocate import fit_budget
@@ -123,7 +124,10 @@ def apply_plan_recommendations(plans: list[dict[str, Any]]) -> dict[str, Any] | 
         reason = _append_clause(reason, "; daha düşük kayıplı ancak bütçeyi aşan planlar elendi")
     elif all_over_budget:
         overrun = float(winner.get("overrun_pct", 0.0))
-        reason = _append_clause(reason, f" — uyarı: hiçbir plan bütçeye sığmıyor (bütçe aşımı +%{overrun:.1f})")
+        if math.isinf(overrun):
+            reason = _append_clause(reason, " — uyarı: hiçbir plan bütçeye sığmıyor (bütçe tavanı 0 $)")
+        else:
+            reason = _append_clause(reason, f" — uyarı: hiçbir plan bütçeye sığmıyor (bütçe aşımı +%{overrun:.1f})")
 
     winner["is_recommended"] = True
     winner["recommendation_reason"] = reason

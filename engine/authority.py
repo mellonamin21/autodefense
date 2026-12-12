@@ -1,3 +1,5 @@
+import math
+
 LEVELS = {
     0: ("Seviye 0 — Otonom", "Sistem (otonom, denetim izi ile)"),
     1: ("Seviye 1 — Yönetici Onayı", "Tedarik / Operasyon Yöneticisi"),
@@ -49,10 +51,16 @@ def decide(plan, rules):
 
     plan1 = []
     if over > rules["max_overrun_pct"] + _EPS:
-        plan2.append(
-            f'Acil bütçe aşımı %{over:.1f} > %{rules["max_overrun_pct"]} '
-            f'(tavan {rules["total_budget"]:,.0f} $)'
-        )
+        if math.isinf(over):
+            plan2.append(
+                f'Acil bütçe 0 $, plan maliyeti {plan["spend"]:,.0f} $ '
+                f'(izin verilen aşım %{rules["max_overrun_pct"]})'
+            )
+        else:
+            plan2.append(
+                f'Acil bütçe aşımı %{over:.1f} > %{rules["max_overrun_pct"]} '
+                f'(tavan {rules["total_budget"]:,.0f} $)'
+            )
     elif over > _EPS or plan.get("budget_exceeded"):
         plan1.append(
             f'Acil bütçe aşımı %{over:.1f} (0 - %{rules["max_overrun_pct"]} bandı)'

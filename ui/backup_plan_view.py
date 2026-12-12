@@ -172,6 +172,12 @@ def render_backup_plan_panel(
     ]
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
+    if any(ln.status != STATUS_NONE and ln.extra_goods_cost_usd < -_EPS for ln in report.lines):
+        st.caption(
+            "Not: Eksi tutar, yedeğin birim maliyetinin plandakinden düşük olduğunu gösterir; "
+            "plan fiyatın yanında süre ve riske göre seçildiği için varış günü ve boşluk sütununa bakın."
+        )
+
     unmet_lines = [ln for ln in report.lines if ln.unmet_qty > 0]
     if unmet_lines:
         unmet_summary = "; ".join(
@@ -180,8 +186,23 @@ def render_backup_plan_panel(
         )
         st.warning(f"Yedek kapasitesi yetersiz kalan kritik satırlar: {unmet_summary}.")
 
-    for warning_msg in report.budget_warnings:
-        st.warning(f"Bütçe aşımı uyarısı — {warning_msg}")
+    if len(report.budget_warnings) > 2:
+        exceeded_imps = [imp for imp in report.supplier_budget_impacts if imp.budget_exceeded]
+        top_imp = max(exceeded_imps, key=lambda imp: imp.budget_overrun_usd)
+        st.warning(
+            f"Bütçe aşımı uyarısı — {len(report.budget_warnings)} tedarikçinin tekil düşüşünde "
+            f"güncel bütçe tavanı ({usd(report.total_budget_usd)}) aşılıyor "
+            f"(en yüksek aşım: {top_imp.dropped_supplier_id}, +{usd(top_imp.budget_overrun_usd)})."
+        )
+        with st.expander(
+            f"Tedarikçi bazlı bütçe aşımı detayları ({len(report.budget_warnings)} tedarikçi)",
+            expanded=False,
+        ):
+            for warning_msg in report.budget_warnings:
+                st.write(f"• {warning_msg}")
+    else:
+        for warning_msg in report.budget_warnings:
+            st.warning(f"Bütçe aşımı uyarısı — {warning_msg}")
 
     if effective_excluded:
         skipped_all = sorted(
