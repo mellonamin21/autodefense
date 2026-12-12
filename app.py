@@ -222,12 +222,6 @@ for c in state["components"]:
     if "current_stock" in ed:
         c["current_stock"] = int(ed["current_stock"])
 
-# Preset ile gelen bileşen bazlı kapasite şokları önce uygulanır, ardından tedarikçi çarpanları işlenir
-for (sid, cid), v in st.session_state.get("cap_over", {}).items():
-    for s in state["suppliers"]:
-        if s["id"] == sid and cid in s["capabilities"]:
-            s["capabilities"][cid]["max_capacity"] = v
-
 for s in state["suppliers"]:
     ed = sup_edits.get(s["id"], {})
     if "lead_time_days" in ed:
@@ -239,6 +233,12 @@ for s in state["suppliers"]:
     for cap in s["capabilities"].values():
         cap["max_capacity"] = int(round(cap["max_capacity"] * cap_mult / 100))
         cap["unit_cost"] = round(cap["unit_cost"] * cost_mult / 100, 2)
+
+# Preset ile gelen bileşen bazlı kapasite şokları
+for (sid, cid), v in st.session_state.get("cap_over", {}).items():
+    for s in state["suppliers"]:
+        if s["id"] == sid and cid in s["capabilities"]:
+            s["capabilities"][cid]["max_capacity"] = v
 
 with sb.expander("Seçilen bileşen parametreleri", expanded=True):
     comp_map = {c["id"]: c for c in state["components"]}

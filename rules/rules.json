@@ -44,5 +44,19 @@
     "decision_time_max_min": 15,
     "cost_deviation_max_pct": 18,
     "autonomy_accuracy_min_pct": 85
+  },
+  "process_times_min": {
+    "_note": "Varsayım: senaryo kıyas değerleri; saha ölçümüyle güncellenmelidir.",
+    "as_is": {
+      "Darboğazın fark edilmesi (manuel stok kontrolü)": 480,
+      "Talep açma ve tedarikçi teklif toplama": 1200,
+      "Çoklu yönetici imzası (sıralı)": 960,
+      "Sevkiyat onayı ve sipariş girişi": 240
+    },
+    "to_be_system": {
+      "Otomatik darboğaz tespiti (R-06)": 1,
+      "3 plan üretimi ve çok kriterli skorlama": 1,
+      "İki katmanlı yetki kapısı (S/P kuralları)": 1
+    }
   }
 }
