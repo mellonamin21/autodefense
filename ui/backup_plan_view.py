@@ -1,0 +1,204 @@
+"""ui/backup_plan_view.py - Aktif plandaki CRITICAL satırlar için salt okunur Hazır B Planı paneli.
+
+Bu panel state, aktif plan, onay kuyruğu ve denetim izi üzerinde hiçbir değişiklik
+yapmaz ve devreye alma düğmesi içermez.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+import math
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from engine.audit import APPROVE, AUTO, OVERRIDE, REJECT, REVERT
+from engine.backup_plan import (
+    PANEL_NOTES,
+    STATUS_NONE,
+    STATUS_PARTIAL,
+    BackupLineResult,
+    build_backup_plan,
+)
+from engine.governance import usd
+
+_EPS = 1e-9
+_DECISION_ACTIONS = frozenset({AUTO, APPROVE, OVERRIDE, REVERT, REJECT})
+
+
+def _fmt_signed_usd(amount: float) -> str:
+    if abs(amount) <= _EPS:
+        return "0 $"
+    sign = "+" if amount > 0 else "-"
+    return f"{sign}{usd(abs(amount))}"
+
+
+def _fmt_days(val: float) -> str:
+    if not math.isfinite(val):
+        return "∞"
+    return f"{val:.1f}".replace(".", ",")
+
+
+def _format_backups_cell(line: BackupLineResult) -> str:
+    if not line.backups:
+        return f"Yedek yok ({line.unmet_qty} adet açık)"
+    parts = [f"{b.supplier_id}: {b.qty} adet" for b in line.backups]
+    joined = " + ".join(parts)
+    if line.status == STATUS_PARTIAL:
+        return f"{joined} ({line.unmet_qty} adet açık)"
+    return joined
+
+
+def _format_shipping_cell(line: BackupLineResult) -> str:
+    if not line.backups:
+        return "—"
+    if not line.new_backup_suppliers or line.added_fixed_shipping_usd <= _EPS:
+        return "0 $"
+    joined = ", ".join(line.new_backup_suppliers)
+    return f"+{usd(line.added_fixed_shipping_usd)} ({joined})"
+
+
+def _format_arrival_cell(line: BackupLineResult) -> str:
+    if line.arrival_days is None:
+        return "—"
+    if line.min_arrival_days is not None and line.min_arrival_days != line.arrival_days:
+        return f"{line.arrival_days} gün (ilk {line.min_arrival_days})"
+    return f"{line.arrival_days} gün"
+
+
+def _format_gap_cell(line: BackupLineResult) -> str:
+    dos_txt = _fmt_days(line.days_of_supply)
+    if line.stockout_gap_days is None:
+        return f"Stok {dos_txt} g / —"
+    gap_txt = _fmt_days(line.stockout_gap_days)
+    return f"{gap_txt} gün (stok {dos_txt} g)"
+
+
+def _format_budget_cell(line: BackupLineResult) -> str:
+    if line.budget_exceeded:
+        return f"Bütçe aşımı (+{usd(line.budget_overrun_usd)})"
+    if line.status == STATUS_NONE and not line.budget_exceeded:
+        return "—"
+    return "Bütçe içinde"
+
+
+def _read_session_excluded_pairs() -> frozenset[tuple[str, str]]:
+    """Oturumda reddedilmiş (bileşen, tedarikçi) çiftlerini salt okunur biçimde toplar."""
+    pairs: set[tuple[str, str]] = set()
+
+    raw_pairs = st.session_state.get("ds_excluded_pairs")
+    if raw_pairs:
+        for item in raw_pairs:
+            if isinstance(item, (tuple, list)) and len(item) == 2:
+                pairs.add((str(item[0]), str(item[1])))
+
+    audit_log = st.session_state.get("ybs_audit_log")
+    if audit_log is not None:
+        epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+        entries = getattr(audit_log, "entries", ())
+        scoped = entries[epoch_idx:] if epoch_idx > 0 else entries
+        latest_by_target: dict[str, str] = {}
+        for entry in scoped:
+            action = getattr(entry, "action", "")
+            target = getattr(entry, "target", "")
+            if action in _DECISION_ACTIONS and target:
+                latest_by_target[str(target)] = str(action)
+        for target, action in latest_by_target.items():
+            if action == REJECT and "/" in target:
+                cid, sid = target.split("/", 1)
+                pairs.add((cid, sid))
+
+    return frozenset(pairs)
+
+
+def render_backup_plan_panel(
+    active_plan: Mapping[str, Any],
+    state: Mapping[str, Any],
+    rules: Mapping[str, Any] | Any,
+    *,
+    excluded_pairs: Iterable[tuple[str, str]] | None = None,
+) -> None:
+    """Aktif planın CRITICAL sipariş satırları için salt okunur Hazır B Planı panelini çizer."""
+    effective_excluded = (
+        frozenset((str(cid), str(sid)) for cid, sid in excluded_pairs)
+        if excluded_pairs is not None
+        else _read_session_excluded_pairs()
+    )
+
+    st.divider()
+    st.subheader("Hazır B Planı — Kritik Sipariş Yedekleri (Salt Okunur)")
+    st.caption(
+        " · ".join(PANEL_NOTES)
+        + ". Bu panel salt okunurdur; plan rakamlarını, onayları ve denetim izini değiştirmez."
+    )
+
+    try:
+        report = build_backup_plan(
+            active_plan,
+            state,
+            rules,
+            excluded_pairs=effective_excluded,
+        )
+    except (TypeError, ValueError) as exc:
+        st.warning(f"Hazır B Planı hesaplanamadı: {exc}")
+        return
+
+    if not report.lines:
+        st.info("Aktif planda CRITICAL seviyede sipariş satırı bulunmuyor.")
+        return
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Kritik Sipariş Satırı", len(report.lines))
+    c2.metric("Tam Yedekli", report.full_count)
+    c3.metric("Kısmi Yedekli", report.partial_count)
+    c4.metric("Yedeksiz", report.none_count)
+
+    rows = [
+        {
+            "Kritik Satır": ln.line_key,
+            "Düşen Tedarikçi": f"{ln.dropped_supplier_id} — {ln.dropped_supplier_name}",
+            "Sipariş (adet)": ln.ordered_qty,
+            "Durum": ln.status,
+            "Yedekler (adet)": _format_backups_cell(ln),
+            "Karşılanamayan (adet)": ln.unmet_qty,
+            "Ek Mal Bedeli ($)": "—" if ln.status == STATUS_NONE else _fmt_signed_usd(ln.extra_goods_cost_usd),
+            "Yeni Sabit Nakliye ($)": _format_shipping_cell(ln),
+            "Yedek Varış (gün)": _format_arrival_cell(ln),
+            "Boşluk (en geç yedek)": _format_gap_cell(ln),
+            "Bütçe Durumu (Tedarikçi)": _format_budget_cell(ln),
+        }
+        for ln in report.lines
+    ]
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
+    unmet_lines = [ln for ln in report.lines if ln.unmet_qty > 0]
+    if unmet_lines:
+        unmet_summary = "; ".join(
+            f"{ln.line_key} ({ln.status}): {ln.unmet_qty} adet karşılanamıyor"
+            for ln in unmet_lines
+        )
+        st.warning(f"Yedek kapasitesi yetersiz kalan kritik satırlar: {unmet_summary}.")
+
+    for warning_msg in report.budget_warnings:
+        st.warning(f"Bütçe aşımı uyarısı — {warning_msg}")
+
+    if effective_excluded:
+        skipped_all = sorted(
+            {
+                f"{ln.component_id}/{sid}"
+                for ln in report.lines
+                for sid in ln.excluded_rejected_suppliers
+            }
+        )
+        if skipped_all:
+            st.caption(
+                "Oturumda reddedildiği için yedek olarak önerilmeyen çiftler: "
+                + ", ".join(skipped_all)
+            )
+
+    st.caption(
+        f"Bütçe kontrolü güncel tavan ({usd(report.total_budget_usd)}) ve düşen tedarikçi bazında yapılır: "
+        "o tedarikçinin tüm kritik satırlarının ek mal bedeli toplanır, plana yeni giren her tedarikçinin "
+        "sabit nakliyesi yalnızca bir kez sayılır."
+    )

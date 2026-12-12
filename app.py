@@ -27,6 +27,7 @@ from engine.plans import _resolve_profiles, build_all_plans, plan_display_name, 
 from engine.whatif import PRESETS, apply_scenario_changes
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
+from ui.backup_plan_view import render_backup_plan_panel
 from ui.crisis_memory_view import render_crisis_memory_panel
 from ui.decision_views import (
     active_audit_log_view,
@@ -846,6 +847,7 @@ st.caption(
 
 st.divider()
 render_alternatives(state, p, p["weights"], active_use_penalty)
+render_backup_plan_panel(p, state, r_obj)
 st.divider()
 render_projection(state, p, include_transit)
 st.divider()
