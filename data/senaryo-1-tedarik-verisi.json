@@ -1,0 +1,231 @@
+{
+  "scenario_id": "SCENARIO-1",
+  "title": "Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi",
+  "simulation_date": "2026-12-05",
+  "currency": "USD",
+  "disruption_event": {
+    "event_id": "DIS-PORT-01",
+    "description": "Ana aktarma limanında 12 günlük operasyon kesintisi ve deniz yolu tıkanıklığı",
+    "affected_route_modes": ["SEA"],
+    "affected_supplier_ids": ["SUP-01", "SUP-05"],
+    "expected_delay_days": 12
+  },
+  "governance_rules": {
+    "total_emergency_budget_usd": 350000,
+    "auto_approve_budget_limit": 50000,
+    "manager_approve_budget_limit": 250000,
+    "max_budget_overrun_percent_for_auto": 15,
+    "max_acceptable_risk_for_auto": 0.25,
+    "critical_days_of_supply_threshold": 5,
+    "warning_days_of_supply_threshold": 8,
+    "override_requires_reason": true
+  },
+  "components": [
+    {
+      "id": "CMP-101",
+      "name": "Yüksek Hassasiyetli Optik Sensör Modülü",
+      "category": "Elektronik / Algılama",
+      "current_stock": 36,
+      "daily_consumption": 9,
+      "safety_stock": 18,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 45000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-01",
+        "quantity": 80,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      }
+    },
+    {
+      "id": "CMP-102",
+      "name": "Güç Kontrol ve Dağıtım Kartı",
+      "category": "Güç Sistemleri",
+      "current_stock": 55,
+      "daily_consumption": 10,
+      "safety_stock": 20,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 38000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-01",
+        "quantity": 100,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      }
+    },
+    {
+      "id": "CMP-103",
+      "name": "Zırhlı Konnektör ve Kablo Demeti",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 140,
+      "daily_consumption": 20,
+      "safety_stock": 40,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 18000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-05",
+        "quantity": 200,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      }
+    },
+    {
+      "id": "CMP-104",
+      "name": "Termal Soğutma Bloğu",
+      "category": "Mekanik / Termal",
+      "current_stock": 96,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 9500,
+      "in_transit_delayed": null
+    },
+    {
+      "id": "CMP-105",
+      "name": "Kriptolu Haberleşme Çipi",
+      "category": "Haberleşme",
+      "current_stock": 21,
+      "daily_consumption": 7,
+      "safety_stock": 14,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 60000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-05",
+        "quantity": 60,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      }
+    }
+  ],
+  "suppliers": [
+    {
+      "id": "SUP-01",
+      "name": "Akdeniz Deniz Lojistik (Birincil)",
+      "region": "Avrupa Güney",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 15,
+      "reliability_score": 0.62,
+      "route_disruption_risk": 0.78,
+      "fixed_shipping_cost_usd": 4500,
+      "capabilities": {
+        "CMP-101": { "unit_cost": 1200, "max_capacity": 120 },
+        "CMP-102": { "unit_cost": 850, "max_capacity": 150 }
+      }
+    },
+    {
+      "id": "SUP-02",
+      "name": "Anadolu Ekspres Hava Kargo",
+      "region": "Yurt İçi / Bölgesel",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 2,
+      "reliability_score": 0.95,
+      "route_disruption_risk": 0.12,
+      "fixed_shipping_cost_usd": 9200,
+      "capabilities": {
+        "CMP-101": { "unit_cost": 2150, "max_capacity": 45 },
+        "CMP-102": { "unit_cost": 1420, "max_capacity": 60 },
+        "CMP-105": { "unit_cost": 2600, "max_capacity": 40 }
+      }
+    },
+    {
+      "id": "SUP-03",
+      "name": "Balkan Kara Koridoru Tedarik",
+      "region": "Doğu Avrupa",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 4,
+      "reliability_score": 0.88,
+      "route_disruption_risk": 0.22,
+      "fixed_shipping_cost_usd": 5100,
+      "capabilities": {
+        "CMP-101": { "unit_cost": 1580, "max_capacity": 70 },
+        "CMP-102": { "unit_cost": 1080, "max_capacity": 90 },
+        "CMP-103": { "unit_cost": 310, "max_capacity": 180 },
+        "CMP-104": { "unit_cost": 490, "max_capacity": 100 }
+      }
+    },
+    {
+      "id": "SUP-04",
+      "name": "Yerli Savunma Yan Sanayi A.Ş.",
+      "region": "Yurt İçi",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.93,
+      "route_disruption_risk": 0.08,
+      "fixed_shipping_cost_usd": 2400,
+      "capabilities": {
+        "CMP-102": { "unit_cost": 1150, "max_capacity": 50 },
+        "CMP-103": { "unit_cost": 295, "max_capacity": 140 },
+        "CMP-104": { "unit_cost": 460, "max_capacity": 120 },
+        "CMP-105": { "unit_cost": 2250, "max_capacity": 25 }
+      }
+    },
+    {
+      "id": "SUP-05",
+      "name": "Asya-Pasifik Konsorsiyumu",
+      "region": "Uzak Doğu",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 14,
+      "reliability_score": 0.58,
+      "route_disruption_risk": 0.82,
+      "fixed_shipping_cost_usd": 6000,
+      "capabilities": {
+        "CMP-103": { "unit_cost": 210, "max_capacity": 300 },
+        "CMP-105": { "unit_cost": 1700, "max_capacity": 100 }
+      }
+    },
+    {
+      "id": "SUP-06",
+      "name": "Kuzey Çoklu-Mod (Demiryolu + Hava)",
+      "region": "Kuzey Avrupa",
+      "route_mode": "MULTIMODAL",
+      "status": "ACTIVE",
+      "lead_time_days": 5,
+      "reliability_score": 0.84,
+      "route_disruption_risk": 0.31,
+      "fixed_shipping_cost_usd": 6800,
+      "capabilities": {
+        "CMP-101": { "unit_cost": 1490, "max_capacity": 100 },
+        "CMP-103": { "unit_cost": 280, "max_capacity": 250 },
+        "CMP-105": { "unit_cost": 2050, "max_capacity": 70 }
+      }
+    }
+  ],
+  "stress_test_presets": [
+    {
+      "id": "TEST-1A",
+      "name": "Tüketim Artışı (+%40)",
+      "changes": {
+        "CMP-101.daily_consumption": 13,
+        "CMP-105.daily_consumption": 10
+      },
+      "expected_behavior": "Stok ömrü 2-3 güne düşer; sistem hızlı hava kargoya (SUP-02) veya bölünmüş siparişe yönelir."
+    },
+    {
+      "id": "TEST-1B",
+      "name": "Alternatif Tedarikçi Kapasite Şoku",
+      "changes": {
+        "SUP-02.capabilities.CMP-101.max_capacity": 20,
+        "SUP-03.lead_time_days": 7
+      },
+      "expected_behavior": "Tek tedarikçi yetersiz kalır; sistem bölünmüş tedarik (split-order) önerisi üretir."
+    },
+    {
+      "id": "TEST-1C",
+      "name": "Otonomi Bütçe Eşiği Daraltma",
+      "changes": {
+        "governance_rules.auto_approve_budget_limit": 30000
+      },
+      "expected_behavior": "Daha önce otonom onaylanan siparişler Yönetici Onayı / Kriz Masası statüsüne geçer."
+    }
+  ]
+}
