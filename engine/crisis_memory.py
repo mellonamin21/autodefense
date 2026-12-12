@@ -371,7 +371,9 @@ def compare_sentence(
     ]
     if limited_ids:
         joined = " ve ".join(limited_ids)
-        lines.append(f"- Uyarı: {joined} için örneklem sayısı < {min_samples} olduğundan veri sınırlı.")
+        lines.append(
+            f"- Uyarı: {joined} için {component_id} kayıtlarındaki örneklem < {min_samples} olduğundan veri sınırlı."
+        )
 
     disrupted_ids: list[str] = []
     if isinstance(state, dict):

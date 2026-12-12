@@ -78,6 +78,15 @@ def reset_all(
             "active_scenario_changes",
             "active_scenario_meta",
             "include_transit",
+            "filter_comp_q",
+            "filter_sup_q",
+            "filter_alloc_q",
+            "ybs_queue_q",
+            "ybs_queue_lvl",
+            "crisis_memory_type",
+            "selected_edit_comp",
+            "selected_edit_sup",
+            "alt_component",
         ):
             del st.session_state[k]
     if target_rules is not None:

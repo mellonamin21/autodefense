@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pandas as pd
@@ -113,8 +114,10 @@ def render_process_transformation(
 
     st.dataframe(matrix.style.apply(_hl, axis=1), width="stretch", hide_index=True)
     plan_total_amount = sum((float(i["amount"]) for i in gov.get("lines", [])), 0.0)
+    over_pct = float(gov["budget_overrun_pct"])
+    over_txt = "bütçe 0 $ (tavan aşımı)" if math.isinf(over_pct) else f"bütçe aşımı %{over_pct:.1f}"
     st.caption(
         f"Plan kapısı: **{_ICON[gov['plan_level']]} {gov['plan_label']}** · "
         f"Plan toplamı {usd(plan_total_amount)} / acil bütçe {usd(r.total_budget)} · "
-        f"bütçe aşımı %{gov['budget_overrun_pct']:.1f}."
+        f"{over_txt}."
     )

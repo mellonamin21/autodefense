@@ -213,3 +213,28 @@ def test_12_pyproject_declares_app_dependencies():
     deps = " ".join(data.get("project", {}).get("dependencies", [])).lower()
     for pkg in ("streamlit", "pandas", "plotly"):
         assert pkg in deps, f"pyproject.toml dependencies içinde {pkg} eksik"
+
+
+def test_13_dataset_switch_clears_search_filters_and_zero_budget_avoids_inf_text():
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
+    assert not at.exception
+
+    # Sentetik modda arama filtresi yazıp Orijinal moda dönünce filtre temizlenmeli
+    synth_label = next(o for o in at.sidebar.radio(key="dataset_mode").options if "Sentetik" in o)
+    orig_label = next(o for o in at.sidebar.radio(key="dataset_mode").options if "Orijinal" in o)
+    at.sidebar.radio(key="dataset_mode").set_value(synth_label).run()
+    assert not at.exception
+    at.text_input(key="filter_comp_q").set_value("CMP-135").run()
+    at.sidebar.radio(key="dataset_mode").set_value(orig_label).run()
+    assert not at.exception
+    assert at.session_state.get("filter_comp_q", "") == ""
+
+    # Toplam acil bütçe 0 yapıldığında ekranda ham '%inf' görünmemeli
+    at.sidebar.number_input(key="rule_total_budget").set_value(0).run()
+    assert not at.exception
+    all_texts = [
+        str(x.value)
+        for x in (*at.warning, *at.error, *at.info, *at.markdown, *at.caption, *at.success)
+    ]
+    assert not any("%inf" in txt.lower() for txt in all_texts), f"Ham '%inf' göründü: {all_texts}"
+    assert any("bütçe 0 $" in txt.lower() or "bütçe tavanı 0 $" in txt.lower() for txt in all_texts)

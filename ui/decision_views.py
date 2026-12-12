@@ -6,6 +6,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 from typing import Any
 
 import pandas as pd
@@ -141,7 +142,13 @@ def _render_plan_diff(diff: PlanDiff, title: str) -> None:
     c5, c6, c7, c8 = st.columns(4)
     c5.metric("Malzeme Maliyeti", usd(diff.goods_cost_after), _delta_usd(diff.goods_cost_delta), delta_color="inverse")
     c6.metric("Rota Riski", f"{diff.avg_route_risk_after:.2f}", f"{diff.route_risk_delta:+.2f}", delta_color="inverse")
-    c7.metric("Bütçe Aşımı (%)", f"%{diff.budget_overrun_pct_after:.1f}", f"{diff.budget_overrun_delta:+.1f}", delta_color="inverse")
+    over_after_txt = "Bütçe 0 $" if math.isinf(diff.budget_overrun_pct_after) else f"%{diff.budget_overrun_pct_after:.1f}"
+    over_delta_txt = (
+        None
+        if (math.isnan(diff.budget_overrun_delta) or math.isinf(diff.budget_overrun_delta))
+        else f"{diff.budget_overrun_delta:+.1f}"
+    )
+    c7.metric("Bütçe Aşımı (%)", over_after_txt, over_delta_txt, delta_color="inverse")
     c8.markdown(
         f"**Yetki Değişimi**  \n{LEVEL_LABELS[diff.effective_level_before]} → **{LEVEL_LABELS[diff.effective_level_after]}**"
     )

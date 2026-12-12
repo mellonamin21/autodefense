@@ -121,6 +121,7 @@ def test_compare_sentence_cmp103_short_lines_both_scopes_prices_and_single_limit
     assert "CMP-103 kayıtları: 4/4" in sentence
     assert "Tüm parçalar: 14/15" in sentence
     assert "örtüş" in sentence.lower()
+    assert "CMP-103 kayıtlarındaki örneklem < 10 olduğundan veri sınırlı" in sentence
     assert sentence.lower().count("veri sınırlı") == 1
     assert "DISRUPTED" in sentence
     assert "kesintide" in sentence.lower()
@@ -154,6 +155,7 @@ def test_compare_sentence_missing_side_skips_rate_comparison_and_warns_once():
     assert "Bu filtrede karşılaştırma için yeterli kayıt yok" in sentence
     assert "%" not in sentence, "Eksik tarafta oran karşılaştırması yapılmamalı"
     assert "örtüş" not in sentence.lower()
+    assert "CMP-103 kayıtlarındaki örneklem < 10 olduğundan veri sınırlı" in sentence
     assert sentence.lower().count("veri sınırlı") == 1
     assert "DISRUPTED" in sentence
 

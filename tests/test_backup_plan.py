@@ -409,3 +409,35 @@ def test_app_backup_panel_uses_post_override_active_plan_and_session_excluded_pa
     # SUP-02 oturumda reddedildiği için yalnızca SUP-06 önerilmeli
     assert "SUP-02" not in rows_by_key["CMP-101/SUP-03"]["Yedekler (adet)"]
     assert "SUP-06: 50 adet" in rows_by_key["CMP-101/SUP-03"]["Yedekler (adet)"]
+
+
+def test_app_backup_panel_negative_cost_note_and_synthetic_summary_expander():
+    """Orijinalde tek uyarı + eksi maliyet olgusal notu; sentetikte >2 uyarı özet + kapalı expander."""
+    at = AppTest.from_file(APP_PATH, default_timeout=25).run()
+    assert not at.exception
+
+    at.selectbox(key="selected_plan_name").set_value("En Ekonomik").run()
+    assert not at.exception
+
+    # Orijinal veride eksi ek mal bedeli olgusal notu görünmeli
+    assert any(
+        "Eksi tutar, yedeğin birim maliyetinin plandakinden düşük olduğunu gösterir" in c.value
+        and "varış günü ve boşluk sütununa bakın" in c.value
+        for c in at.caption
+    )
+    # Orijinal veride yalnızca 1 bütçe uyarısı olduğu için expander kullanılmamalı
+    orig_budget_warns = [w.value for w in at.warning if "Bütçe aşımı uyarısı" in w.value]
+    assert len(orig_budget_warns) == 1
+    assert not any("Tedarikçi bazlı bütçe aşımı detayları" in e.label for e in at.expander)
+
+    # Sentetik modda >2 bütçe uyarısı tek özet warning + kapalı expander içinde olmalı
+    synth_label = next(o for o in at.sidebar.radio(key="dataset_mode").options if "Sentetik" in o)
+    at.sidebar.radio(key="dataset_mode").set_value(synth_label).run()
+    assert not at.exception
+
+    syn_budget_warns = [w.value for w in at.warning if "Bütçe aşımı uyarısı" in w.value]
+    assert len(syn_budget_warns) == 1
+    assert "tedarikçinin tekil düşüşünde" in syn_budget_warns[0]
+    detail_expanders = [e for e in at.expander if "Tedarikçi bazlı bütçe aşımı detayları" in e.label]
+    assert len(detail_expanders) == 1
+    assert detail_expanders[0].proto.expanded is False
