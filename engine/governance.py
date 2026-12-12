@@ -82,8 +82,14 @@ def evaluate_order_line(
     state: dict[str, Any],
     rules: YbsRules | dict[str, Any] | None = None,
     stockout_days: float | None = None,
+    shipping_share: float = 0.0,
 ) -> dict[str, Any]:
-    """Tek bir sipariş satırını S-00..S-05 kurallarına göre değerlendirir."""
+    """Tek bir sipariş satırını S-00..S-05 kurallarına göre değerlendirir.
+
+    Not: HSD motorundan gelen orantılı sabit nakliye payı (`spend` veya `shipping_share`)
+    varsa satır toplam tutarına dahil edilir; böylece üst tablo ile YBS tablosu birebir
+    aynı tutarı gösterir.
+    """
     r = resolve_ybs_rules(rules, state)
 
     comp_id = str(line["component"])
@@ -92,7 +98,15 @@ def evaluate_order_line(
     unit_cost = float(line["unit_cost"])
     if qty < 0 or unit_cost < 0:
         raise ValueError(f"Miktar veya birim maliyet negatif olamaz: {comp_id}/{sup_id}")
-    amount = qty * unit_cost
+    goods_amount = qty * unit_cost
+    if "spend" in line:
+        amount = float(line["spend"])
+        ship_part = max(0.0, amount - goods_amount)
+    else:
+        ship_part = float(line.get("shipping_share", shipping_share))
+        if ship_part < 0:
+            raise ValueError(f"Nakliye payı negatif olamaz: {ship_part}")
+        amount = goods_amount + ship_part
 
     sup_map = {s["id"]: s for s in state.get("suppliers", [])}
     comp_map = {c["id"]: c for c in state.get("components", [])}
@@ -164,6 +178,8 @@ def evaluate_order_line(
         "supplier": sup_id,
         "qty": qty,
         "unit_cost": unit_cost,
+        "goods_amount": goods_amount,
+        "shipping_share": ship_part,
         "amount": amount,
         "route_risk": route_risk,
         "criticality": criticality,
@@ -186,13 +202,22 @@ def evaluate_plan_governance(
 
     comp_results = {c["id"]: c for c in plan.get("components", [])}
     comp_defs = {c["id"]: c for c in state.get("components", [])}
+    order_spend = {
+        (o.get("component"), o.get("supplier")): float(o["spend"])
+        for o in plan.get("orders", [])
+        if o.get("component") and o.get("supplier") and "spend" in o
+    }
 
     evaluated_lines: list[dict[str, Any]] = []
     queue: dict[Level, list[dict[str, Any]]] = {lvl: [] for lvl in Level}
     for raw_line in plan.get("lines", []):
         cid = raw_line["component"]
+        sid = raw_line["supplier"]
         sod = float(comp_results.get(cid, {}).get("stockout_days", raw_line.get("stockout_days", 0.0)))
-        res = evaluate_order_line(raw_line, state, r, stockout_days=sod)
+        line_input = dict(raw_line)
+        if "spend" not in line_input and (cid, sid) in order_spend:
+            line_input["spend"] = order_spend[(cid, sid)]
+        res = evaluate_order_line(line_input, state, r, stockout_days=sod)
         evaluated_lines.append(res)
         queue[res["level"]].append(res)
 

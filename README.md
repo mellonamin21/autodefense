@@ -1,1 +1,57 @@
-# autodefense
+# AUTODEFENSE — Senaryo 1 (Arka Hat): Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi
+
+HSD × YBST 24 saatlik AUTODEFENSE hackathonu için geliştirilmiş, **Python 3.14.7 + Streamlit** tabanlı canlı What-If simülasyonu, çok kriterli tedarikçi optimizasyonu ve iki katmanlı YBS yönetişim sistemi.
+
+---
+
+## 1. Hızlı Kurulum ve Çalıştırma
+
+Windows PowerShell üzerinden proje kök dizininde çalıştırın:
+
+```powershell
+# 1. Python 3.14.7 sanal ortamı oluştur ve bağımlılıkları kur
+uv venv --python 3.14.7
+uv pip install pytest streamlit pandas plotly
+
+# 2. Tüm otomatik testleri çalıştır (HSD + YBS)
+.\.venv\Scripts\python.exe -m pytest -v
+
+# 3. Canlı simülasyon uygulamasını başlat
+.\.venv\Scripts\streamlit.exe run app.py
+```
+
+Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
+
+```powershell
+.\.venv\Scripts\python.exe summary.py
+```
+
+---
+
+## 2. Mimari ve Veri Sözleşmesi
+
+- **Tek Süreçli Mimari:** Arayüz (`app.py`, `ui/ybs_views.py`) ile saf Python karar/yönetişim motoru (`engine/`) kesin olarak ayrılmıştır; `engine/` altında hiçbir UI kütüphanesi import edilmez.
+- **Veri Kaynağı:** [data/senaryo-1-tedarik-verisi.json](data/senaryo-1-tedarik-verisi.json) (5 kritik/orta bileşen, 6 tedarikçi, `DIS-PORT-01` liman kesintisi, `TEST-1A/1B/1C` presetleri).
+- **Tek Kural Kaynağı:** [rules/rules.json](rules/rules.json) — bütçe, risk, stok ömrü, aşım yüzdesi, SLA ve KPI hedeflerinin tamamı buradan okunur; kodda sabit eşik tutulmaz.
+
+### Skorlama ve Tahsis Mantığı (HSD)
+1. **Stok Ömrü (`R-06`):** `stok / günlük tüketim` (`<= 5 gün` KRİTİK, `< 8 gün` UYARI, `>= 8 gün` NORMAL).
+2. **Etkin Maliyet:** Geç gelen tedarikçiler için `birim maliyet + max(0, varış - stok_ömrü) × günlük_ceza / ihtiyaç` (`En Ekonomik` profilinde saf birim maliyet).
+3. **Çok Kriterli Skor (düşük iyi):** `w_maliyet × norm(maliyet) + w_süre × norm(süre) + w_risk × norm(risk)` — 3 profil: `En Hızlı`, `En Ekonomik`, `Dengeli (önerilen)`.
+4. **Bölünmüş Sipariş & Bütçe Tavanı:** Kapasite dolunca sıradaki tedarikçiye bölünür; toplam harcama `350.000 $` bütçe tavanını aşarsa önce düşük kritiklik ve düşük günlük cezalı bileşenin kapsama günü kısılır. Sabit nakliye tedarikçi başına bir kez sayılır.
+
+### İki Katmanlı Yetki, KPI ve Denetim İzi (YBS)
+- **Seviye 0 (Otonom):** Satır tutarı `<= 50.000 $` ve `route_disruption_risk <= 0.25`, kritik tükenme yok (`S-00`). 30 dakika içinde gerekçeli geri alınabilir (`revert_auto`).
+- **Seviye 1 (Yönetici Onayı — SLA `<= 30 dk`):** `50.001–250.000 $` (`S-03`), risk `0.26–0.55` (`S-04`), kritik bileşende tükenme (`S-05`), bütçe aşımı `%0–%15` (`P-03`) veya kritik kapsama kısılması (`P-04`).
+- **Seviye 2 (Kriz Masası — SLA `<= 10 dk`):** `> 250.000 $` (`S-01`), risk `> 0.55` (`S-02`), bütçe aşımı `> %15` (`P-01`) veya kritik bileşende önlenemeyen tükenme/eksik (`P-02`).
+- **İnsan-Döngüde (HITL):** `override_requires_reason: true` kuralıyla gerekçesiz manuel değişiklik reddedilir; tüm aksiyonlar CSV olarak indirilebilen `AuditLog` içine yazılır.
+- **5 Canlı KPI:** Kritik Stok Tükenme Oranı (`<= %0`), Kriz Karar Süresi (`<= 15 dk`), Acil Maliyet Sapması (`<= %18`), Otonom Karar İsabeti (`>= %85`), Otonom Sipariş Payı.
+
+---
+
+## 3. Dokümantasyon
+
+- [docs/ybs-surec-ve-yetki-paketi.md](docs/ybs-surec-ve-yetki-paketi.md) — As-Is → To-Be Mermaid akışları, Yetki Matrisi, KPI Kartı ve El Hesabı Doğrulama Tablosu
+- [docs/sunum-ve-demo-akisi.md](docs/sunum-ve-demo-akisi.md) — 9 slaytlık 7 dk sunum iskeleti, 3 dk canlı demo akışı ve jüri Q&A hazırlığı
+- [docs/entegrasyon-notu-hsd.md](docs/entegrasyon-notu-hsd.md) — HSD ↔ YBS entegrasyon notları
+- [AGENTS.md](AGENTS.md) — Mimari, kod standartları ve Git/güvenlik kuralları

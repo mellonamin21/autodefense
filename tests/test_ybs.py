@@ -21,7 +21,7 @@ from engine.governance import (
     evaluate_plan_governance,
     usd,
 )
-from engine.kpi import baseline_unit_costs, compute_kpis
+from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.ybs_rules import DEFAULT_RULES_PATH, resolve_ybs_rules
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -342,3 +342,51 @@ def test_kpi_bos_plan(scenario, rules):
     assert kpis["Otonom Sipariş Payı"].value is None
     assert kpis["Kriz Karar Süresi"].value is None
     assert kpis["Otonom Karar İsabeti"].value is None
+
+
+# ---------------------------------------------------------------------------
+# 7. Uçtan uca HSD + YBS entegrasyon testi
+# ---------------------------------------------------------------------------
+
+def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
+    from engine.loader import clone, load_rules, load_state
+    from engine.plans import build_all_plans
+
+    state = load_state()
+    rules = load_rules(state)
+    plans = {p["name"]: p for p in build_all_plans(clone(state), dict(rules), False)}
+
+    # Dengeli planda YBS satır tutarları HSD üst tablosu (plan["orders"]) ile kuruşu kuruşuna aynı olmalı
+    bal = plans["Dengeli (önerilen)"]
+    gov = evaluate_plan_governance(bal, state, rules)
+    assert gov["lines"]
+    assert gov["critical_stockout_ids"] == []
+    hsd_spend = {(o["component"], o["supplier"]): o["spend"] for o in bal["orders"]}
+    for item in gov["lines"]:
+        expected = hsd_spend[(item["component"], item["supplier"])]
+        assert item["amount"] == pytest.approx(expected)
+        assert item["goods_amount"] + item["shipping_share"] == pytest.approx(expected)
+
+    # Müdahalesiz 14 günlük toplam stok tükenme cezası: 660k + 450k + 323k + 126k + 19k = 1.578.000 $
+    assert no_action_penalty_usd(state, include_transit=False) == pytest.approx(1_578_000.0)
+
+    log = AuditLog()
+    log.detect("DIS-PORT-01")
+    for item in gov["queue"][Level.AUTO]:
+        log.auto_execute(item["key"])
+    kpis = {k.name: k for k in compute_kpis(bal, state, log, rules, gov_result=gov)}
+    assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(0.0)
+    assert kpis["Kritik Stok Tükenme Oranı"].ok is True
+
+    # En Ekonomik planda CMP-102/SUP-03 (37.800 $ mal bedeli + 5.100 $ nakliye = 42.900 $)
+    # hem TEST-1C (30.000 $) hem jüri sorusunda (40.000 $) Otonom -> Yönetici geçişini canlı gösterir
+    econ = plans["En Ekonomik"]
+    gov_base = evaluate_plan_governance(econ, state, rules)
+    gov_1c = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 30000})
+    gov_juri = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 40000})
+    lvl_base = {x["key"]: x["level"] for x in gov_base["lines"]}
+    lvl_1c = {x["key"]: x["level"] for x in gov_1c["lines"]}
+    lvl_juri = {x["key"]: x["level"] for x in gov_juri["lines"]}
+    assert lvl_base["CMP-102/SUP-03"] == Level.AUTO
+    assert lvl_1c["CMP-102/SUP-03"] == Level.MANAGER
+    assert lvl_juri["CMP-102/SUP-03"] == Level.MANAGER
