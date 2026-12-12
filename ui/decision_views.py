@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 from typing import Any
 
 import pandas as pd
@@ -27,6 +28,11 @@ from engine.replan import (
     commit_partial_replan,
     preview_partial_replan,
 )
+from engine.supplier_impact import (
+    WORST_CASE_IN_TRANSIT_LABEL,
+    SupplierOutageSummary,
+    summarize_supplier_outages,
+)
 from engine.tradeoff import (
     BudgetTradeoffAnalysis,
     compute_inaction_analysis,
@@ -44,6 +50,22 @@ def _sim_now() -> datetime:
 
 def _delta_usd(val: float) -> str:
     return f"{val:+,.0f}".replace(",", ".") + " $"
+
+
+@st.cache_data(show_spinner=False)
+def _cached_supplier_outage_summary(
+    state_json: str,
+    rules_json: str,
+    profile_name: str,
+    include_transit: bool,
+) -> SupplierOutageSummary:
+    """Saf JSON anlık görüntüsü üzerinde önbellekli tedarikçi kesinti analizi (oturumu değiştirmez)."""
+    return summarize_supplier_outages(
+        json.loads(state_json),
+        json.loads(rules_json),
+        profile_name=profile_name,
+        include_transit=include_transit,
+    )
 
 
 def _render_plan_diff(diff: PlanDiff, title: str) -> None:
@@ -215,7 +237,7 @@ def render_decision_support_suite(
         [
             "👤 Tedarik Yöneticisi (Override, Kısmi Onay & Son Saat)",
             "🚨 Kriz Masası (Bütçe Eğrisi, Kök Neden & SLA)",
-            "🔎 Jüri & Teknik Değerlendirme (Kümülatif Yetki & Yoğunlaşma)",
+            "🔎 Jüri & Teknik Değerlendirme (Kümülatif Yetki, Yoğunlaşma & Kesinti Analizi)",
         ]
     )
 
@@ -615,3 +637,118 @@ def render_decision_support_suite(
                 width="stretch",
                 hide_index=True,
             )
+
+        st.divider()
+        st.markdown("### Bu Tedarikçi Devre Dışı Kalırsa Ne Olur?")
+        transit_state_lbl = "açık" if include_transit else "kapalı"
+        st.caption(
+            f"**{WORST_CASE_IN_TRANSIT_LABEL}** · Yoldaki sevkiyat ayarı şu an **{transit_state_lbl}**. "
+            "Analiz verinin derin kopyası üzerinde çalışır; aktif planı, onayları ve denetim izini değiştirmez."
+        )
+        sup_list = state.get("suppliers", [])
+        if sup_list:
+            sup_by_id = {str(s["id"]): s for s in sup_list}
+            sup_ids = list(sup_by_id.keys())
+            with st.form("ds_supplier_outage_form"):
+                sel_outage_sup = st.selectbox(
+                    "Kesintisi test edilecek tedarikçi",
+                    sup_ids,
+                    format_func=lambda sid: (
+                        f"{sid} — {sup_by_id[sid].get('name', sid)} "
+                        f"[{'ZATEN DEVRE DIŞI' if sup_by_id[sid].get('status') == 'DISRUPTED' else 'AKTİF'}]"
+                    ),
+                    key="ds_outage_sup_sel",
+                )
+                run_outage = st.form_submit_button("Kesinti Analizini Çalıştır")
+
+            if run_outage:
+                profile_for_outage = str(active_plan.get("name", "Dengeli (önerilen)"))
+                summary = _cached_supplier_outage_summary(
+                    json.dumps(state, sort_keys=True, ensure_ascii=False),
+                    json.dumps(rules, sort_keys=True, ensure_ascii=False),
+                    profile_for_outage,
+                    bool(include_transit),
+                )
+                if summary.highest_impact is not None:
+                    st.warning(summary.summary_sentence)
+                else:
+                    st.info(summary.summary_sentence)
+
+                imp = next(x for x in summary.impacts if x.supplier_id == sel_outage_sup)
+                if imp.already_disrupted or not imp.has_orders:
+                    st.info(imp.status_note)
+                else:
+                    st.caption(imp.status_note)
+
+                oc1, oc2, oc3, oc4 = st.columns(4)
+                oc1.metric(
+                    "14G Karşılanamayan Açık",
+                    f"{imp.unmet_before} → {imp.unmet_after} adet",
+                    f"{imp.unmet_delta:+d} adet",
+                    delta_color="inverse",
+                )
+                oc2.metric(
+                    "14G Tükenme Cezası",
+                    f"{usd(imp.penalty_before)} → {usd(imp.penalty_after)}",
+                    _delta_usd(imp.penalty_delta),
+                    delta_color="inverse",
+                )
+                oc3.metric(
+                    "14G Tahmini Toplam Kayıp",
+                    f"{usd(imp.total_loss_before)} → {usd(imp.total_loss_after)}",
+                    _delta_usd(imp.total_loss_delta),
+                    delta_color="inverse",
+                )
+                oc4.metric(
+                    "Tedarikçi HHI",
+                    f"{imp.supplier_hhi_before:.0f} → {imp.supplier_hhi_after:.0f}",
+                    f"{imp.supplier_hhi_delta:+.1f}",
+                    delta_color="off",
+                )
+                st.caption(
+                    f"Seçilen tedarikçi baz plan payı: **%{imp.share_pct_before:.1f}** "
+                    f"({usd(imp.commitment_before)}, {imp.order_line_count_before} satır) · "
+                    f"Üç plan arasında en düşük toplam kayıp: **{imp.recommended_plan_before}** → **{imp.recommended_plan_after}**."
+                )
+
+                if imp.has_negative_delta and imp.negative_delta_note:
+                    st.warning(imp.negative_delta_note)
+                if imp.divergent_loss_and_unmet:
+                    st.info(
+                        "Not: Bu tedarikçinin kesintisinde 14G tahmini toplam kayıp ile "
+                        "14G karşılanamayan açık farklı yönde değişmektedir."
+                    )
+
+                if imp.no_active_alternative_components:
+                    st.error(
+                        "**Aktif alternatifi kalmayan parçalar:** "
+                        + ", ".join(imp.no_active_alternative_components)
+                    )
+                else:
+                    st.success("Aktif alternatifi kalmayan parça yok.")
+
+                if imp.affected_components:
+                    st.markdown("**Etkilenen Parçalar**")
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "Bileşen": ac.component_id,
+                                    "Kritiklik": ac.criticality,
+                                    "Önceki Sipariş (adet)": ac.allocated_from_supplier_before,
+                                    "Açık (Önce → Sonra)": f"{ac.unmet_before} → {ac.unmet_after}",
+                                    "Açık Farkı": ac.unmet_delta,
+                                    "14G Ceza Farkı ($)": ac.penalty_delta,
+                                    "Yoldaki Sevkiyat İptali": "Evet" if ac.had_cancelled_in_transit else "Hayır",
+                                    "Kalan Aktif Alternatifler": ", ".join(ac.remaining_active_suppliers) or "YOK",
+                                }
+                                for ac in imp.affected_components
+                            ]
+                        ),
+                        width="stretch",
+                        hide_index=True,
+                    )
+                else:
+                    st.caption("Bu tedarikçinin devre dışı kalmasından etkilenen parça yok (fark 0).")
+        else:
+            st.info("Analiz edilecek tedarikçi kaydı bulunmuyor.")
