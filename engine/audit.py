@@ -74,7 +74,18 @@ class AuditLog:
     def detect(self, detail: str) -> AuditEntry:
         return self._add(DETECT, "Sistem", "KRIZ", Level.AUTO, detail)
 
-    def auto_execute(self, target: str, detail: str = "") -> AuditEntry:
+    def auto_execute(
+        self,
+        target: str,
+        detail: str = "",
+        level: int | Level = Level.AUTO,
+    ) -> AuditEntry:
+        """Yalnızca Seviye 0 otonom siparişlerin otomatik yürütülmesine izin verir."""
+        if int(level) != int(Level.AUTO):
+            raise ValueError(
+                f"{target} için yetki seviyesi Seviye {int(level)}; "
+                "Seviye 1 ve Seviye 2 siparişler otonom yürütülemez, insan onayı zorunludur."
+            )
         return self._add(AUTO, "Sistem", target, Level.AUTO, detail)
 
     def approve(self, target: str, actor: str, level: int | Level, detail: str = "") -> AuditEntry:

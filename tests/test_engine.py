@@ -54,3 +54,45 @@ def test_authority_thresholds():
     assert decide(plan, rules)["level"] == 2
     plan2 = {"spend": 40000, "risk": 0.10, "critical_issue": True, "budget_exceeded": False, "overrun_pct": 0}
     assert decide(plan2, {**rules, "auto_limit": 50000})["level"] == 2
+
+    # 3A: orders dolu olsa bile plan toplamı > manager_limit -> Seviye 2 (Kriz Masası)
+    plan3 = {
+        "spend": 260000, "risk": 0.10, "critical_issue": False,
+        "budget_exceeded": False, "overrun_pct": 0,
+        "orders": [
+            {"supplier": "SUP-04", "component": "CMP-103", "spend": 40000, "risk": 0.08},
+            {"supplier": "SUP-02", "component": "CMP-101", "spend": 220000, "risk": 0.12},
+        ],
+    }
+    res3 = decide(plan3, {**rules, "auto_limit": 50000})
+    assert res3["level"] == 2
+    assert any("Plan toplamı" in r for r in res3["reasons"])
+    assert res3["counts"] == {0: 1, 1: 1, 2: 0}
+
+
+def test_unconstrained_14d_metrics_and_economic_tradeoff():
+    s = load_state()
+    plans = {p["name"]: p for p in build_all_plans(s, load_rules(s), False)}
+    bal = plans["Dengeli (önerilen)"]
+    econ = plans["En Ekonomik"]
+    fast = plans["En Hızlı"]
+
+    # 14 günlük kısıtlanmamış maliyette En Ekonomik en ucuzdur
+    assert econ["unconstrained_spend"] < bal["unconstrained_spend"] <= fast["unconstrained_spend"]
+    # 350.000 $ bütçe tavanı altında En Ekonomik daha fazla gün kapsar ve daha az 14G ceza üretir
+    assert econ["total_coverage_days"] > bal["total_coverage_days"]
+    assert econ["penalty_total"] < bal["penalty_total"]
+    # Kısıtlanmamış 14 günlük açık ve ceza sıfır gizlenmez
+    assert bal["unmet_total"] == 262
+    assert bal["penalty_total"] == 591000
+    assert econ["unmet_total"] == 206
+    assert econ["penalty_total"] == 335000
+
+
+def test_pre_transit_stockout_gap_detected():
+    s = load_state()
+    plans = {p["name"]: p for p in build_all_plans(s, load_rules(s), True)}
+    bal = plans["Dengeli (önerilen)"]
+    comps = {c["id"]: c for c in bal["components"]}
+    assert comps["CMP-105"]["pre_transit_stockout_days"] > 7.0
+    assert bal["pre_transit_stockout_total"] > 7.0

@@ -33,8 +33,12 @@ def decide(plan, rules):
         results.append({**o, "level": lvl, "reasons": rs})
 
     plan2 = []
+    if plan.get("orders") and plan["spend"] > rules["manager_limit"]:
+        plan2.append(
+            f'Plan toplamı {plan["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $'
+        )
     if plan["critical_issue"]:
-        plan2.append("Kritik bileşende tükenme veya karşılanamayan miktar")
+        plan2.append("Kritik bileşende 14 günlük hedefte tükenme veya karşılanamayan miktar")
     if plan.get("budget_exceeded"):
         plan2.append(f'Toplam acil bütçe tavanı ({rules["total_budget"]:,.0f} $) aşıldı')
     plan1 = []
