@@ -246,15 +246,64 @@ def _intervals_overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return (a["ci_low"] <= b["ci_high"] + _EPS) and (b["ci_low"] <= a["ci_high"] + _EPS)
 
 
-def _format_supplier_fragment(stat: dict[str, Any]) -> str:
-    sid = stat["supplier_id"]
-    if stat["total"] == 0:
-        return f"{sid} için kayıt bulunmuyor ({stat['data_label']})"
-    ci_txt = f"[{_fmt_pct(stat['ci_low'])} – {_fmt_pct(stat['ci_high'])}]"
-    return (
-        f"{sid} {stat['on_time']}/{stat['total']} ({_fmt_pct(stat['on_time_rate'])}, "
-        f"%95 GA {ci_txt}, adet bazlı {_fmt_pct(stat['unit_on_time_rate'])})"
-    )
+def _fmt_unit_cost(cost: float | int | None) -> str:
+    if cost is None:
+        return "—"
+    val = float(cost)
+    if val.is_integer():
+        return f"${int(val):,}".replace(",", ".")
+    return f"${val:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _supplier_unit_cost(state: dict[str, Any] | None, supplier_id: str, component_id: str) -> float | None:
+    if not isinstance(state, dict):
+        return None
+    for sup in state.get("suppliers", []):
+        if isinstance(sup, dict) and sup.get("id") == supplier_id:
+            caps = sup.get("capabilities")
+            if isinstance(caps, dict):
+                cap = caps.get(component_id)
+                if isinstance(cap, dict) and cap.get("unit_cost") is not None:
+                    return float(cap["unit_cost"])
+            break
+    return None
+
+
+def _format_supplier_line(
+    supplier_id: str,
+    component_id: str,
+    unit_cost: float | None,
+    comp_stat: dict[str, Any],
+    all_stat: dict[str, Any],
+    *,
+    include_rates: bool,
+) -> str:
+    price_txt = f"{component_id} birim fiyat: {_fmt_unit_cost(unit_cost)}"
+
+    if comp_stat["total"] == 0:
+        comp_txt = f"{component_id} kayıtları: 0/0 (kayıt yok)"
+    elif include_rates:
+        ci_txt = f"[{_fmt_pct(comp_stat['ci_low'])} – {_fmt_pct(comp_stat['ci_high'])}]"
+        comp_txt = (
+            f"{component_id} kayıtları: {comp_stat['on_time']}/{comp_stat['total']} "
+            f"({_fmt_pct(comp_stat['on_time_rate'])}, %95 GA {ci_txt}, "
+            f"adet bazlı {_fmt_pct(comp_stat['unit_on_time_rate'])})"
+        )
+    else:
+        comp_txt = f"{component_id} kayıtları: {comp_stat['on_time']}/{comp_stat['total']}"
+
+    if all_stat["total"] == 0:
+        all_txt = "Tüm parçalar: 0/0 (kayıt yok)"
+    elif include_rates:
+        all_txt = (
+            f"Tüm parçalar: {all_stat['on_time']}/{all_stat['total']} "
+            f"({_fmt_pct(all_stat['on_time_rate'])}, "
+            f"adet bazlı {_fmt_pct(all_stat['unit_on_time_rate'])})"
+        )
+    else:
+        all_txt = f"Tüm parçalar: {all_stat['on_time']}/{all_stat['total']}"
+
+    return f"- {supplier_id} ({price_txt}) — {comp_txt} | {all_txt}"
 
 
 def compare_sentence(
@@ -267,29 +316,62 @@ def compare_sentence(
     rules: dict[str, Any] | None = None,
     state: dict[str, Any] | None = None,
 ) -> str:
-    """İki tedarikçinin belirli bir parçadaki geçmiş kayıtlarını tahmin içermeden özetler."""
+    """İki tedarikçinin geçmiş kayıtlarını kısa satırlar halinde, tahmin ve tavsiye olmadan özetler."""
     cfg = _resolve_crisis_memory_config(rules)
     min_samples: int = cfg["min_samples"]
     selected_crisis = crisis_type or ALL_CRISIS_LABEL
 
-    stat_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=component_id, rules=rules)
-    stat_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=component_id, rules=rules)
+    comp_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=component_id, rules=rules)
+    comp_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=component_id, rules=rules)
+    all_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=None, rules=rules)
+    all_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=None, rules=rules)
 
-    scope = "tüm geçmiş temsili kriz kayıtlarında" if selected_crisis == ALL_CRISIS_LABEL else f"'{selected_crisis}' türü geçmiş temsili kayıtlarında"
-    parts = [
-        f"{component_id} için {scope} {_format_supplier_fragment(stat_a)}; "
-        f"{_format_supplier_fragment(stat_b)} gözlenmiştir."
+    has_both_records = comp_a["total"] > 0 and comp_b["total"] > 0
+
+    scope_label = (
+        "Tüm geçmiş temsili kriz kayıtları"
+        if selected_crisis == ALL_CRISIS_LABEL
+        else f"'{selected_crisis}' türü geçmiş temsili kayıtlar"
+    )
+
+    lines = [
+        f"Filtre: {scope_label}",
+        _format_supplier_line(
+            supplier_a,
+            component_id,
+            _supplier_unit_cost(state, supplier_a, component_id),
+            comp_a,
+            all_a,
+            include_rates=has_both_records,
+        ),
+        _format_supplier_line(
+            supplier_b,
+            component_id,
+            _supplier_unit_cost(state, supplier_b, component_id),
+            comp_b,
+            all_b,
+            include_rates=has_both_records,
+        ),
     ]
 
-    limited_ids = [s["supplier_id"] for s in (stat_a, stat_b) if s["limited_data"]]
+    if not has_both_records:
+        lines.append("- Bu filtrede karşılaştırma için yeterli kayıt yok.")
+    elif _intervals_overlap(comp_a, comp_b):
+        lines.append(
+            "- Karşılaştırma notu: %95 güven aralıkları örtüşüyor; geçmiş oran farkı kesin ayrım göstermez."
+        )
+
+    limited_ids = [
+        sid
+        for sid, c_stat, a_stat in (
+            (supplier_a, comp_a, all_a),
+            (supplier_b, comp_b, all_b),
+        )
+        if c_stat["limited_data"] or a_stat["limited_data"]
+    ]
     if limited_ids:
         joined = " ve ".join(limited_ids)
-        parts.append(f"{joined} için veri sınırlı (teslimat sayısı < {min_samples}).")
-
-    if _intervals_overlap(stat_a, stat_b):
-        parts.append(
-            "İki tedarikçinin %95 güven aralıkları örtüşüyor; bu nedenle geçmiş oran farkı kesin ayrım göstermez."
-        )
+        lines.append(f"- Uyarı: {joined} için örneklem sayısı < {min_samples} olduğundan veri sınırlı.")
 
     disrupted_ids: list[str] = []
     if isinstance(state, dict):
@@ -304,6 +386,6 @@ def compare_sentence(
 
     if disrupted_ids:
         joined = " ve ".join(disrupted_ids)
-        parts.append(f"Not: {joined} şu an kesintide (DISRUPTED) durumundadır.")
+        lines.append(f"- Not: {joined} şu an kesintide (DISRUPTED) durumundadır.")
 
-    return " ".join(parts)
+    return "\n".join(lines)

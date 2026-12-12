@@ -126,4 +126,6 @@ def render_crisis_memory_panel(
         rules=rules,
         state=state,
     )
-    st.info(f"**Örnek geçmiş kayıt özeti (CMP-103: SUP-05 vs SUP-04):** {example_text}")
+    st.info(
+        f"**Örnek geçmiş kayıt özeti (CMP-103: SUP-05 vs SUP-04):**\n\n{example_text}"
+    )

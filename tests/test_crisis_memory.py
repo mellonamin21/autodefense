@@ -96,7 +96,7 @@ def test_assess_deniz_counts_and_limited_data_label():
     assert sup05_deniz["data_label"] == "veri sınırlı"
 
 
-def test_compare_sentence_cmp103_mentions_limited_overlap_and_disrupted():
+def test_compare_sentence_cmp103_short_lines_both_scopes_prices_and_single_limited_warning():
     memory = load_memory()
     state = load_state(ORIGINAL_DATA_PATH)
     rules = load_rules(state)
@@ -111,18 +111,51 @@ def test_compare_sentence_cmp103_mentions_limited_overlap_and_disrupted():
         state=state,
     )
 
-    assert "CMP-103" in sentence
-    assert "SUP-05" in sentence
-    assert "SUP-04" in sentence
-    assert "veri sınırlı" in sentence.lower()
+    lines = [line for line in sentence.splitlines() if line.strip()]
+    assert len(lines) >= 5, "Örnek özet tek uzun cümle yerine kısa satırlar olmalıdır"
+
+    assert "$210" in sentence
+    assert "$295" in sentence
+    assert "CMP-103 kayıtları: 3/6" in sentence
+    assert "Tüm parçalar: 7/12" in sentence
+    assert "CMP-103 kayıtları: 4/4" in sentence
+    assert "Tüm parçalar: 14/15" in sentence
     assert "örtüş" in sentence.lower()
+    assert sentence.lower().count("veri sınırlı") == 1
     assert "DISRUPTED" in sentence
     assert "kesintide" in sentence.lower()
 
     lowered = sentence.lower()
-    assert "sistem öğrendi" not in lowered
-    assert "gecikecek" not in lowered
-    assert "effective" not in lowered
+    for forbidden in ("sistem öğrendi", "gecikecek", "effective", "önerilir", "tercih edilmeli"):
+        assert forbidden not in lowered
+
+
+def test_compare_sentence_missing_side_skips_rate_comparison_and_warns_once():
+    memory = load_memory()
+    state = load_state(ORIGINAL_DATA_PATH)
+    rules = load_rules(state)
+
+    sentence = compare_sentence(
+        memory,
+        "CMP-103",
+        "SUP-05",
+        "SUP-04",
+        crisis_type="Deniz",
+        rules=rules,
+        state=state,
+    )
+
+    assert "$210" in sentence
+    assert "$295" in sentence
+    assert "CMP-103 kayıtları: 2/4" in sentence
+    assert "Tüm parçalar: 2/4" in sentence
+    assert "CMP-103 kayıtları: 0/0" in sentence
+    assert "Tüm parçalar: 6/6" in sentence
+    assert "Bu filtrede karşılaştırma için yeterli kayıt yok" in sentence
+    assert "%" not in sentence, "Eksik tarafta oran karşılaştırması yapılmamalı"
+    assert "örtüş" not in sentence.lower()
+    assert sentence.lower().count("veri sınırlı") == 1
+    assert "DISRUPTED" in sentence
 
 
 def test_crisis_memory_functions_do_not_mutate_state_or_rules_and_have_no_scoring():
@@ -197,11 +230,14 @@ def test_app_original_mode_panel_does_not_alter_plans_or_authority_across_crisis
         for w in at.warning
     )
     assert any(
-        "CMP-103" in i.value
-        and "SUP-05" in i.value
-        and "SUP-04" in i.value
+        "CMP-103 kayıtları: 3/6" in i.value
+        and "Tüm parçalar: 7/12" in i.value
+        and "CMP-103 kayıtları: 4/4" in i.value
+        and "Tüm parçalar: 14/15" in i.value
+        and "$210" in i.value
+        and "$295" in i.value
         and "DISRUPTED" in i.value
-        and "veri sınırlı" in i.value.lower()
+        and i.value.lower().count("veri sınırlı") == 1
         for i in at.info
     )
 
@@ -224,6 +260,13 @@ def test_app_original_mode_panel_does_not_alter_plans_or_authority_across_crisis
         assert not at.exception, f"{ctype} seçilince istisna oluştu: {at.exception}"
         assert _extract_plan_metrics(at) == metrics_before
         assert _extract_plan_authority_headers(at) == auth_before
+        if ctype == "Deniz":
+            assert any(
+                "Bu filtrede karşılaştırma için yeterli kayıt yok" in i.value
+                and i.value.lower().count("veri sınırlı") == 1
+                and "DISRUPTED" in i.value
+                for i in at.info
+            )
 
 
 def test_app_synthetic_mode_hides_crisis_memory_panel():
