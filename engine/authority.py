@@ -6,22 +6,22 @@ LEVELS = {
 
 
 def decide_order(o, rules):
+    tag = o["supplier"] + (f' / {o["component"]}' if o.get("component") else "")
     r2 = []
     if o["spend"] > rules["manager_limit"]:
-        r2.append(f'{o["supplier"]}: tutar {o["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $')
+        r2.append(f'{tag}: tutar {o["spend"]:,.0f} $ > yönetici limiti {rules["manager_limit"]:,.0f} $')
     if o["risk"] > rules["max_risk_manager"]:
-        r2.append(f'{o["supplier"]}: risk {o["risk"]:.2f} > {rules["max_risk_manager"]}')
+        r2.append(f'{tag}: risk {o["risk"]:.2f} > {rules["max_risk_manager"]}')
     if r2:
         return 2, r2
     r1 = []
     if o["spend"] > rules["auto_limit"]:
-        r1.append(f'{o["supplier"]}: tutar {o["spend"]:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $')
+        r1.append(f'{tag}: tutar {o["spend"]:,.0f} $ > otonom limit {rules["auto_limit"]:,.0f} $')
     if o["risk"] > rules["max_risk_auto"]:
-        r1.append(f'{o["supplier"]}: risk {o["risk"]:.2f} > otonom risk eşiği {rules["max_risk_auto"]}')
+        r1.append(f'{tag}: risk {o["risk"]:.2f} > otonom risk eşiği {rules["max_risk_auto"]}')
     if r1:
         return 1, r1
-    return 0, [f'{o["supplier"]}: tutar ve risk otonom sınır içinde']
-
+    return 0, [f'{tag}: tutar ve risk otonom sınır içinde']
 
 def decide(plan, rules):
     orders = plan.get("orders") or [

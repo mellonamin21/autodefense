@@ -1,18 +1,18 @@
 from .allocate import fit_budget
 from .authority import decide
 
-# (maliyet, süre, risk) ağırlıkları
+# ad: ((maliyet, süre, risk ağırlıkları), gecikme cezası sıralama maliyetine dahil mi?)
 PROFILES = {
-    "En Hızlı": (0.15, 0.70, 0.15),
-    "En Ekonomik": (0.70, 0.10, 0.20),
-    "Dengeli (önerilen)": (0.40, 0.30, 0.30),
+    "En Hızlı": ((0.15, 0.70, 0.15), True),
+    "En Ekonomik": ((0.80, 0.05, 0.15), False),
+    "Dengeli (önerilen)": ((0.40, 0.30, 0.30), True),
 }
 
 
 def build_all_plans(state, rules, include_transit=False):
     plans = []
-    for name, w in PROFILES.items():
-        p = fit_budget(state, w, rules["total_budget"], include_transit)
+    for name, (w, use_pen) in PROFILES.items():
+        p = fit_budget(state, w, rules["total_budget"], include_transit, use_pen)
         p["name"], p["weights"] = name, w
         plans.append(p)
     spends = [p["spend"] for p in plans if p["spend"] > 0]

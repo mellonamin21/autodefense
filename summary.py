@@ -9,7 +9,8 @@ def show(title, s, rules):
         print(f'{p["name"]:20} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
               f'varis={p["max_arrival"]:>2} risk={p["risk"]:.2f} unmet={p["unmet_total"]:>3} '
               f'plan_seviye={a["level"]}')
-        print("    siparisler:", [(o["supplier"], round(o["spend"]), o["level"]) for o in a["orders"]])
+        print("    siparisler:", [(f"{o.get('supplier')}/{str(o.get('component', ''))[-3:]}", round(float(o.get("spend") or 0)), o.get("level")) for o in a.get("orders", [])])
+        # print("    siparisler:", [(o["supplier"], round(o["spend"]), o["level"]) for o in a["orders"]])
         if p["reductions"]:
             print("    kisinti:", p["reductions"])
 
@@ -37,3 +38,10 @@ show("TEST-1B", s, dict(rules))
 r = dict(rules)
 r["auto_limit"] = 30000
 show("TEST-1C", clone(base), r)
+r = dict(rules)
+r["auto_limit"] = 40000
+s = clone(base)
+for sup in s["suppliers"]:
+    if sup["id"] == "SUP-02":
+        sup["lead_time_days"] += 3
+show("JURI: limit 40.000 + SUP-02 +3 gun", s, r)
