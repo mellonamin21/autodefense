@@ -1,0 +1,47 @@
+from engine.loader import load_state, clone, load_rules
+from engine.plans import build_all_plans
+
+
+def show(title, s, rules):
+    print("==", title)
+    for p in build_all_plans(s, rules, False):
+        a = p["authority"]
+        print(f'{p["name"]:20} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
+              f'varis={p["max_arrival"]:>2} risk={p["risk"]:.2f} unmet={p["unmet_total"]:>3} '
+              f'plan_seviye={a["level"]}')
+        print("    siparisler:", [(f"{o.get('supplier')}/{str(o.get('component', ''))[-3:]}", round(float(o.get("spend") or 0)), o.get("level")) for o in a.get("orders", [])])
+        # print("    siparisler:", [(o["supplier"], round(o["spend"]), o["level"]) for o in a["orders"]])
+        if p["reductions"]:
+            print("    kisinti:", p["reductions"])
+
+
+base = load_state()
+rules = load_rules(base)
+show("BASLANGIC", clone(base), dict(rules))
+
+s = clone(base)
+for c in s["components"]:
+    if c["id"] == "CMP-101":
+        c["daily_consumption"] = 13
+    if c["id"] == "CMP-105":
+        c["daily_consumption"] = 10
+show("TEST-1A", s, dict(rules))
+
+s = clone(base)
+for sup in s["suppliers"]:
+    if sup["id"] == "SUP-02":
+        sup["capabilities"]["CMP-101"]["max_capacity"] = 20
+    if sup["id"] == "SUP-03":
+        sup["lead_time_days"] = 7
+show("TEST-1B", s, dict(rules))
+
+r = dict(rules)
+r["auto_limit"] = 30000
+show("TEST-1C", clone(base), r)
+r = dict(rules)
+r["auto_limit"] = 40000
+s = clone(base)
+for sup in s["suppliers"]:
+    if sup["id"] == "SUP-02":
+        sup["lead_time_days"] += 3
+show("JURI: limit 40.000 + SUP-02 +3 gun", s, r)

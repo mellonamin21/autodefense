@@ -1,0 +1,155 @@
+import math
+
+CRIT_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+MIN_COVER_DAYS = 7
+
+
+def supplier_risk(s):
+    # rota kesinti riski ile güvenilirlik eksikliğinin ortalaması
+    return 0.5 * s["route_disruption_risk"] + 0.5 * (1 - s["reliability_score"])
+
+
+def compute_needs(state, coverage, include_transit):
+    needs = {}
+    for c in state["components"]:
+        cov = coverage[c["id"]]
+        need = cov * c["daily_consumption"] - c["current_stock"]
+        t = c.get("in_transit_delayed")
+        if include_transit and t and t["revised_eta_days"] <= cov:
+            need -= t["quantity"]
+        needs[c["id"]] = max(0, math.ceil(need))
+    return needs
+
+
+def allocate_component(c, need, suppliers, weights, use_penalty=True):
+    """Skora göre sırala, kapasite dolana kadar böl. Dönüş: (tahsisler, karşılanamayan)."""
+    if need <= 0:
+        return [], 0
+    dos = c["current_stock"] / c["daily_consumption"]
+    pen = c["daily_stockout_penalty_usd"]
+    wc, wt, wr = weights
+    cands = []
+    for s in suppliers:
+        cap = s["capabilities"].get(c["id"])
+        if not cap or cap["max_capacity"] <= 0:
+            continue
+        gap = max(0.0, s["lead_time_days"] - dos)
+        eff = cap["unit_cost"]
+        if use_penalty:
+            eff += gap * pen / max(need, 1)  # gecikme cezası dahil birim maliyet
+        cands.append({"s": s, "cap": cap, "eff": eff, "risk": supplier_risk(s)})
+    if not cands:
+        return [], need
+    max_eff = max(x["eff"] for x in cands) or 1.0
+    max_t = max(x["s"]["lead_time_days"] for x in cands) or 1
+    max_r = max(x["risk"] for x in cands) or 1e-9
+    for x in cands:
+        x["p_cost"] = wc * x["eff"] / max_eff
+        x["p_time"] = wt * x["s"]["lead_time_days"] / max_t
+        x["p_risk"] = wr * x["risk"] / max_r
+        x["score"] = x["p_cost"] + x["p_time"] + x["p_risk"]
+    cands.sort(key=lambda x: x["score"])
+    remaining, allocs = need, []
+    for x in cands:
+        if remaining <= 0:
+            break
+        q = min(remaining, x["cap"]["max_capacity"])
+        allocs.append({
+            "supplier": x["s"]["id"],
+            "status": x["s"]["status"],
+            "mode": x["s"]["route_mode"],
+            "qty": q,
+            "unit_cost": x["cap"]["unit_cost"],
+            "arrival": x["s"]["lead_time_days"],
+            "score": round(x["score"], 3),
+            "p_cost": round(x["p_cost"], 3),
+            "p_time": round(x["p_time"], 3),
+            "p_risk": round(x["p_risk"], 3),
+        })
+        remaining -= q
+    return allocs, remaining
+
+
+def stockout_days(c, allocs, horizon, include_transit):
+    """Günlük stok simülasyonu: tükenmiş gün sayısı."""
+    stock, cons = c["current_stock"], c["daily_consumption"]
+    arrivals = [(a["arrival"], a["qty"]) for a in allocs]
+    t = c.get("in_transit_delayed")
+    if include_transit and t:
+        arrivals.append((t["revised_eta_days"], t["quantity"]))
+    days = 0.0
+    for d in range(1, int(math.ceil(horizon)) + 1):
+        inv = stock + sum(q for ar, q in arrivals if ar <= d) - cons * d
+        if inv < 0:
+            days += min(1.0, -inv / cons)
+    return days
+
+
+def evaluate(state, weights, coverage, include_transit, use_penalty=True):
+    needs = compute_needs(state, coverage, include_transit)
+    sup = {s["id"]: s for s in state["suppliers"]}
+    lines, comps, goods = [], [], {}
+    for c in state["components"]:
+        cid = c["id"]
+        allocs, unmet = allocate_component(c, needs[cid], state["suppliers"], weights, use_penalty)
+        sod = stockout_days(c, allocs, coverage[cid], include_transit)
+        pen = sod * c["daily_stockout_penalty_usd"]
+        for a in allocs:
+            goods[a["supplier"]] = goods.get(a["supplier"], 0) + a["qty"] * a["unit_cost"]
+            lines.append({"component": cid, **a})
+        comps.append({
+            "id": cid, "criticality": c["criticality_level"], "need": needs[cid],
+            "unmet": unmet, "stockout_days": round(sod, 2), "penalty": pen,
+            "coverage": coverage[cid],
+        })
+    ship = {sid: sup[sid]["fixed_shipping_cost_usd"] for sid in goods}  # tedarikçi başına bir kez
+    sup_spend = {sid: goods[sid] + ship[sid] for sid in goods}
+    spend = sum(sup_spend.values())
+    risk = (sum(sup_spend[sid] * sup[sid]["route_disruption_risk"] for sid in sup_spend) / spend) if spend else 0.0
+    critical_issue = any(x["criticality"] == "CRITICAL" and (x["stockout_days"] > 0 or x["unmet"] > 0) for x in comps)
+
+    # sipariş = tedarikçi x bileşen satırı; sabit nakliye mal bedeli oranında dağıtılır
+    orders = []
+    for l in lines:
+        sid = l["supplier"]
+        g = l["qty"] * l["unit_cost"]
+        share = ship[sid] * g / goods[sid] if goods[sid] else 0
+        orders.append({
+            "supplier": sid, "component": l["component"],
+            "spend": g + share,
+            "risk": sup[sid]["route_disruption_risk"],
+            "status": sup[sid]["status"],
+            "components": [l["component"]],
+        })
+    return {
+        "lines": lines, "components": comps, "orders": orders,
+        "goods": sum(goods.values()), "shipping": sum(ship.values()), "spend": spend,
+        "penalty_total": sum(x["penalty"] for x in comps),
+        "risk": risk,
+        "max_arrival": max((a["arrival"] for a in lines), default=0),
+        "unmet_total": sum(x["unmet"] for x in comps),
+        "critical_issue": critical_issue,
+    }
+
+
+def fit_budget(state, weights, budget, include_transit=False, use_penalty=True):
+    """Bütçe aşılırsa önce düşük kritiklikli bileşenin kapsama gününü kıs."""
+    coverage = {c["id"]: c["target_coverage_days"] for c in state["components"]}
+    rank = {c["id"]: CRIT_RANK.get(c["criticality_level"], 1) for c in state["components"]}
+    pen_of = {c["id"]: c["daily_stockout_penalty_usd"] for c in state["components"]}
+    plan = evaluate(state, weights, coverage, include_transit, use_penalty)
+    while plan["spend"] > budget:
+        needs = compute_needs(state, coverage, include_transit)
+        cand = [k for k in coverage if coverage[k] > MIN_COVER_DAYS and needs[k] > 0]
+        if not cand:
+            break
+        k = min(cand, key=lambda x: (rank[x], pen_of[x]))
+        coverage[k] -= 1
+        plan = evaluate(state, weights, coverage, include_transit, use_penalty)
+    plan["budget_exceeded"] = plan["spend"] > budget
+    plan["coverage"] = coverage
+    plan["reductions"] = [
+        f'{c["id"]}: {c["target_coverage_days"]} → {coverage[c["id"]]} gün'
+        for c in state["components"] if coverage[c["id"]] < c["target_coverage_days"]
+    ]
+    return plan
