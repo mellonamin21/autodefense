@@ -15,7 +15,8 @@ Plan Kapısı Kuralları:
 - P-03: Bütçe aşımı %0 - %max_overrun_pct bandında (Seviye 1 - Yönetici)
 - P-04: Bütçe tavanı nedeniyle CRITICAL bileşenin kapsaması kısıldı (Seviye 1 - Yönetici)
 - P-01: Bütçe aşımı > %max_overrun_pct (Seviye 2 - Kriz Masası)
-- P-02: CRITICAL bileşende önlenemeyen tükenme veya karşılanamayan miktar (Seviye 2 - Kriz Masası)
+- P-02: CRITICAL bileşende 14 günlük hedefte tükenme veya karşılanamayan miktar (Seviye 2 - Kriz Masası)
+- P-05: Plan toplamı > yönetici limiti (Seviye 2 - Kriz Masası)
 
 Alarm Kuralı:
 - R-06: Stok ömrü <= critical_dos (KRİTİK), < warning_dos (UYARI), aksi (NORMAL)
@@ -213,7 +214,15 @@ def evaluate_plan_governance(
     for raw_line in plan.get("lines", []):
         cid = raw_line["component"]
         sid = raw_line["supplier"]
-        sod = float(comp_results.get(cid, {}).get("stockout_days", raw_line.get("stockout_days", 0.0)))
+        comp_info = comp_results.get(cid, {})
+        # Satır kuralı S-05 teslimat gecikmesi kaynaklı tükenmeyi (kapsama içi) kullanır;
+        # 14 günlük bütçe kısıntısı kaynaklı tükenme Plan Kapısı P-02 ve KPI'da raporlanır.
+        sod = float(
+            comp_info.get(
+                "coverage_stockout_days",
+                comp_info.get("stockout_days", raw_line.get("stockout_days", 0.0)),
+            )
+        )
         line_input = dict(raw_line)
         if "spend" not in line_input and (cid, sid) in order_spend:
             line_input["spend"] = order_spend[(cid, sid)]
@@ -258,11 +267,19 @@ def evaluate_plan_governance(
             (Level.MANAGER, f"P-03: bütçe aşımı %{over:.1f} (0 - %{r.max_overrun_pct:g} bandı)")
         )
 
+    if spend > r.manager_limit + _EPS:
+        hits.append(
+            (
+                Level.CRISIS,
+                f"P-05: plan toplamı {usd(spend)} > yönetici limiti {usd(r.manager_limit)}",
+            )
+        )
+
     if critical_stockout_ids:
         hits.append(
             (
                 Level.CRISIS,
-                f"P-02: kritik bileşende önlenemeyen tükenme/eksik ({', '.join(critical_stockout_ids)})",
+                f"P-02: kritik bileşende 14 günlük hedefte tükenme/eksik ({', '.join(critical_stockout_ids)})",
             )
         )
 

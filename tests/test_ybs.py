@@ -209,10 +209,16 @@ def test_plan_kapisi_ve_hsd_uyumu(scenario, rules):
     assert len(gov["queue"][Level.MANAGER]) == 2
     assert len(gov["queue"][Level.CRISIS]) == 0
 
-    # Tam %15 bütçe aşımı (402.500 / 350.000) -> P-03 (Yönetici)
-    p15 = {**sample_plan, "spend": 402500}
-    assert budget_overrun_pct(402500, 350000) == pytest.approx(15.0)
-    gov15 = evaluate_plan_governance(p15, scenario, rules)
+    # 3A: Plan toplamı bütçe içinde (300k <= 350k) ama > manager_limit (250k) -> P-05 (Kriz Masası)
+    p_mgr = {**sample_plan, "spend": 300000}
+    gov_mgr = evaluate_plan_governance(p_mgr, scenario, rules)
+    assert gov_mgr["plan_level"] == Level.CRISIS
+    assert any(r.startswith("P-05") for r in gov_mgr["plan_reasons"])
+
+    # Saf P-03: Tam %15 bütçe aşımı (230.000 / 200.000) ve <= manager_limit (250.000) -> Yönetici (P-03)
+    p15 = {**sample_plan, "spend": 230000}
+    assert budget_overrun_pct(230000, 200000) == pytest.approx(15.0)
+    gov15 = evaluate_plan_governance(p15, scenario, {"total_budget": 200000})
     assert gov15["plan_level"] == Level.MANAGER
     assert gov15["plan_reasons"][0].startswith("P-03")
 
@@ -220,7 +226,7 @@ def test_plan_kapisi_ve_hsd_uyumu(scenario, rules):
     p20 = {**sample_plan, "spend": 420000}
     gov20 = evaluate_plan_governance(p20, scenario, rules)
     assert gov20["plan_level"] == Level.CRISIS
-    assert gov20["plan_reasons"][0].startswith("P-01")
+    assert any(r.startswith("P-01") for r in gov20["plan_reasons"])
 
     # CRITICAL bileşen kapsaması kısılırsa -> P-04 (Yönetici)
     trimmed = {**sample_plan, "coverage": {**sample_plan["coverage"], "CMP-101": 11}}
@@ -261,6 +267,12 @@ def test_audit_override_revert_ve_metrikler(rules):
     log.detect("DIS-PORT-01")
     now[0] += timedelta(minutes=5)
     log.auto_execute("CMP-103/SUP-04", "41.300 $")
+
+    # Seviye 1 ve Seviye 2 siparişlerin otonom yürütülmesi kesin olarak engellenir
+    with pytest.raises(ValueError, match="otonom yürütülemez"):
+        log.auto_execute("CMP-101/SUP-02", "Yönetici satırı", level=Level.MANAGER)
+    with pytest.raises(ValueError, match="otonom yürütülemez"):
+        log.auto_execute("CMP-105/SUP-05", "Kriz satırı", level=Level.CRISIS)
 
     # Gerekçesiz override reddedilir
     with pytest.raises(ValueError, match="gerekçe"):
@@ -360,7 +372,12 @@ def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
     bal = plans["Dengeli (önerilen)"]
     gov = evaluate_plan_governance(bal, state, rules)
     assert gov["lines"]
-    assert gov["critical_stockout_ids"] == []
+    # 14 günlük kısıtlanmamış hedefe göre CMP-101 ve CMP-102 stoksuz -> 2/3 kritik bileşen (%66.7)
+    assert gov["critical_stockout_ids"] == ["CMP-101", "CMP-102"]
+    assert gov["plan_level"] == Level.CRISIS
+    assert any(r.startswith("P-05") for r in gov["plan_reasons"])
+    assert any(r.startswith("P-02") for r in gov["plan_reasons"])
+
     hsd_spend = {(o["component"], o["supplier"]): o["spend"] for o in bal["orders"]}
     for item in gov["lines"]:
         expected = hsd_spend[(item["component"], item["supplier"])]
@@ -373,15 +390,21 @@ def test_uctan_uca_hsd_ybs_entegrasyon_ve_test_1c():
     log = AuditLog()
     log.detect("DIS-PORT-01")
     for item in gov["queue"][Level.AUTO]:
-        log.auto_execute(item["key"])
-    kpis = {k.name: k for k in compute_kpis(bal, state, log, rules, gov_result=gov)}
-    assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(0.0)
-    assert kpis["Kritik Stok Tükenme Oranı"].ok is True
+        log.auto_execute(item["key"], level=item["level"])
+    # Seviye 1 satırı otonom yürütmeye çalışınca reddedilir
+    mgr_item = gov["queue"][Level.MANAGER][0]
+    with pytest.raises(ValueError, match="otonom yürütülemez"):
+        log.auto_execute(mgr_item["key"], level=mgr_item["level"])
 
-    # En Ekonomik planda CMP-102/SUP-03 (37.800 $ mal bedeli + 5.100 $ nakliye = 42.900 $)
+    kpis = {k.name: k for k in compute_kpis(bal, state, log, rules, gov_result=gov)}
+    assert kpis["Kritik Stok Tükenme Oranı"].value == pytest.approx(2 / 3 * 100.0)
+    assert kpis["Kritik Stok Tükenme Oranı"].ok is False
+
+    # En Ekonomik planda yalnızca CMP-102 14G stoksuz (%33.3) ve CMP-102/SUP-03 (42.900 $)
     # hem TEST-1C (30.000 $) hem jüri sorusunda (40.000 $) Otonom -> Yönetici geçişini canlı gösterir
     econ = plans["En Ekonomik"]
     gov_base = evaluate_plan_governance(econ, state, rules)
+    assert gov_base["critical_stockout_ids"] == ["CMP-102"]
     gov_1c = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 30000})
     gov_juri = evaluate_plan_governance(econ, state, {**rules, "auto_limit": 40000})
     lvl_base = {x["key"]: x["level"] for x in gov_base["lines"]}

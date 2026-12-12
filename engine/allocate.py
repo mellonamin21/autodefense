@@ -85,22 +85,57 @@ def stockout_days(c, allocs, horizon, include_transit):
     return days
 
 
+def pre_transit_stockout_days(c, allocs, horizon, include_transit):
+    """Yoldaki geciken sevkiyat gelmeden önce oluşan stok boşluğu (gün)."""
+    if not include_transit:
+        return 0.0
+    t = c.get("in_transit_delayed")
+    if not t:
+        return 0.0
+    eta = int(math.ceil(t["revised_eta_days"]))
+    pre_horizon = min(int(math.ceil(horizon)), eta - 1)
+    if pre_horizon < 1:
+        return 0.0
+    return stockout_days(c, allocs, pre_horizon, include_transit=False)
+
+
 def evaluate(state, weights, coverage, include_transit, use_penalty=True):
     needs = compute_needs(state, coverage, include_transit)
     sup = {s["id"]: s for s in state["suppliers"]}
     lines, comps, goods = [], [], {}
     for c in state["components"]:
         cid = c["id"]
-        allocs, unmet = allocate_component(c, needs[cid], state["suppliers"], weights, use_penalty)
-        sod = stockout_days(c, allocs, coverage[cid], include_transit)
-        pen = sod * c["daily_stockout_penalty_usd"]
+        full_cov = c["target_coverage_days"]
+        allocs, cap_unmet = allocate_component(c, needs[cid], state["suppliers"], weights, use_penalty)
+        alloc_qty = sum(a["qty"] for a in allocs)
+
+        # Kısıtlanmamış 14 günlük hedefe göre gerçek açık, stok tükenmesi ve ceza
+        full_need = max(0, math.ceil(full_cov * c["daily_consumption"] - c["current_stock"]))
+        t = c.get("in_transit_delayed")
+        transit_in_horizon = t["quantity"] if (include_transit and t and t["revised_eta_days"] <= full_cov) else 0
+        unmet_14d = max(cap_unmet, max(0, full_need - alloc_qty - transit_in_horizon))
+
+        sod_cov = stockout_days(c, allocs, coverage[cid], include_transit)
+        sod_14d = stockout_days(c, allocs, full_cov, include_transit)
+        pre_transit_sod = pre_transit_stockout_days(c, allocs, full_cov, include_transit)
+        pen_14d = sod_14d * c["daily_stockout_penalty_usd"]
+
         for a in allocs:
             goods[a["supplier"]] = goods.get(a["supplier"], 0) + a["qty"] * a["unit_cost"]
             lines.append({"component": cid, **a})
         comps.append({
-            "id": cid, "criticality": c["criticality_level"], "need": needs[cid],
-            "unmet": unmet, "stockout_days": round(sod, 2), "penalty": pen,
+            "id": cid,
+            "criticality": c["criticality_level"],
+            "target_days": full_cov,
             "coverage": coverage[cid],
+            "need_14d": full_need,
+            "need": needs[cid],
+            "allocated": alloc_qty,
+            "unmet": unmet_14d,
+            "stockout_days": round(sod_14d, 2),
+            "coverage_stockout_days": round(sod_cov, 2),
+            "pre_transit_stockout_days": round(pre_transit_sod, 2),
+            "penalty": pen_14d,
         })
     ship = {sid: sup[sid]["fixed_shipping_cost_usd"] for sid in goods}  # tedarikçi başına bir kez
     sup_spend = {sid: goods[sid] + ship[sid] for sid in goods}
@@ -125,10 +160,13 @@ def evaluate(state, weights, coverage, include_transit, use_penalty=True):
         "lines": lines, "components": comps, "orders": orders,
         "goods": sum(goods.values()), "shipping": sum(ship.values()), "spend": spend,
         "penalty_total": sum(x["penalty"] for x in comps),
+        "pre_transit_stockout_total": round(sum(x["pre_transit_stockout_days"] for x in comps), 2),
         "risk": risk,
         "max_arrival": max((a["arrival"] for a in lines), default=0),
         "unmet_total": sum(x["unmet"] for x in comps),
         "critical_issue": critical_issue,
+        "total_coverage_days": sum(coverage.values()),
+        "total_target_days": sum(c["target_coverage_days"] for c in state["components"]),
     }
 
 
@@ -137,7 +175,8 @@ def fit_budget(state, weights, budget, include_transit=False, use_penalty=True):
     coverage = {c["id"]: c["target_coverage_days"] for c in state["components"]}
     rank = {c["id"]: CRIT_RANK.get(c["criticality_level"], 1) for c in state["components"]}
     pen_of = {c["id"]: c["daily_stockout_penalty_usd"] for c in state["components"]}
-    plan = evaluate(state, weights, coverage, include_transit, use_penalty)
+    full_plan = evaluate(state, weights, coverage, include_transit, use_penalty)
+    plan = full_plan
     while plan["spend"] > budget:
         needs = compute_needs(state, coverage, include_transit)
         cand = [k for k in coverage if coverage[k] > MIN_COVER_DAYS and needs[k] > 0]
@@ -147,6 +186,8 @@ def fit_budget(state, weights, budget, include_transit=False, use_penalty=True):
         coverage[k] -= 1
         plan = evaluate(state, weights, coverage, include_transit, use_penalty)
     plan["budget_exceeded"] = plan["spend"] > budget
+    plan["unconstrained_spend"] = full_plan["spend"]
+    plan["unconstrained_penalty"] = full_plan["penalty_total"]
     plan["coverage"] = coverage
     plan["reductions"] = [
         f'{c["id"]}: {c["target_coverage_days"]} → {coverage[c["id"]]} gün'
