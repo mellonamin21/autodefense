@@ -1,0 +1,1906 @@
+{
+  "scenario_id": "SCENARIO-1-SYNTHETIC",
+  "title": "AUTODEFENSE Genişletilmiş Sentetik Tedarik Ağı (40 Bileşen / 20 Tedarikçi)",
+  "simulation_date": "2026-12-05",
+  "currency": "USD",
+  "metadata": {
+    "is_synthetic": true,
+    "seed": 42,
+    "generator": "scripts/generate_synthetic_data.py",
+    "notice": "Sentetik veri: test amaçlıdır, gerçek dünya doğruluğunu kanıtlamaz.",
+    "original_components": 5,
+    "synthetic_components": 35,
+    "original_suppliers": 6,
+    "synthetic_suppliers": 14
+  },
+  "disruption_event": {
+    "event_id": "DIS-PORT-01",
+    "description": "Genişletilmiş sentetik kriz: Ana deniz koridorlarında 12 günlük liman kesintisi (SUP-01, SUP-05, SUP-07, SUP-08 etkilendi)",
+    "affected_route_modes": [
+      "SEA"
+    ],
+    "affected_supplier_ids": [
+      "SUP-01",
+      "SUP-05",
+      "SUP-07",
+      "SUP-08"
+    ],
+    "expected_delay_days": 12
+  },
+  "governance_rules": {
+    "total_emergency_budget_usd": 2600000,
+    "auto_approve_budget_limit": 50000,
+    "manager_approve_budget_limit": 250000,
+    "max_budget_overrun_percent_for_auto": 15,
+    "max_acceptable_risk_for_auto": 0.25,
+    "critical_days_of_supply_threshold": 5,
+    "warning_days_of_supply_threshold": 8,
+    "override_requires_reason": true
+  },
+  "components": [
+    {
+      "id": "CMP-101",
+      "name": "Yüksek Hassasiyetli Optik Sensör Modülü",
+      "category": "Elektronik / Algılama",
+      "current_stock": 36,
+      "daily_consumption": 9,
+      "safety_stock": 18,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 45000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-01",
+        "quantity": 80,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "CMP-102",
+      "name": "Güç Kontrol ve Dağıtım Kartı",
+      "category": "Güç Sistemleri",
+      "current_stock": 55,
+      "daily_consumption": 10,
+      "safety_stock": 20,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 38000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-01",
+        "quantity": 100,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "CMP-103",
+      "name": "Zırhlı Konnektör ve Kablo Demeti",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 140,
+      "daily_consumption": 20,
+      "safety_stock": 40,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 18000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-05",
+        "quantity": 200,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "CMP-104",
+      "name": "Termal Soğutma Bloğu",
+      "category": "Mekanik / Termal",
+      "current_stock": 96,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 9500,
+      "in_transit_delayed": null,
+      "is_synthetic": false
+    },
+    {
+      "id": "CMP-105",
+      "name": "Kriptolu Haberleşme Çipi",
+      "category": "Haberleşme",
+      "current_stock": 21,
+      "daily_consumption": 7,
+      "safety_stock": 14,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 60000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-05",
+        "quantity": 60,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "CMP-106",
+      "name": "Kızılötesi Hedef Takip Sensörü",
+      "category": "Elektronik / Algılama",
+      "current_stock": 21,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 43000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 80,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-107",
+      "name": "Atalet Ölçüm Birimi (IMU)",
+      "category": "Optik / Seyrüsefer",
+      "current_stock": 68,
+      "daily_consumption": 18,
+      "safety_stock": 36,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 39000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 180,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-108",
+      "name": "Yüksek Akım Anahtarlama Modülü",
+      "category": "Güç Sistemleri",
+      "current_stock": 64,
+      "daily_consumption": 12,
+      "safety_stock": 24,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 36500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 120,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-109",
+      "name": "Frekans Atlamalı RF Alıcı-Verici",
+      "category": "Haberleşme",
+      "current_stock": 84,
+      "daily_consumption": 15,
+      "safety_stock": 30,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 59500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 100,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-110",
+      "name": "Lazer Mesafe Ölçer Diyot Grubu",
+      "category": "Optik / Seyrüsefer",
+      "current_stock": 74,
+      "daily_consumption": 12,
+      "safety_stock": 24,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 38500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 120,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-111",
+      "name": "Uçuş Kontrol Mikroişlemci Kartı",
+      "category": "Elektronik / Algılama",
+      "current_stock": 116,
+      "daily_consumption": 22,
+      "safety_stock": 44,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 59000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 130,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-112",
+      "name": "Yedekli Güç Yönetimi Ünitesi",
+      "category": "Güç Sistemleri",
+      "current_stock": 133,
+      "daily_consumption": 22,
+      "safety_stock": 44,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 51500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 150,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-113",
+      "name": "Uydu Haberleşme Modem Modülü",
+      "category": "Haberleşme",
+      "current_stock": 120,
+      "daily_consumption": 21,
+      "safety_stock": 42,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 48000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 150,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-114",
+      "name": "Sıvı Soğutmalı Radyatör Pompası",
+      "category": "Mekanik / Termal",
+      "current_stock": 31,
+      "daily_consumption": 7,
+      "safety_stock": 14,
+      "target_coverage_days": 14,
+      "criticality_level": "CRITICAL",
+      "daily_stockout_penalty_usd": 43000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 40,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-115",
+      "name": "EMI Korumalı Ana Veri Kablosu",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 62,
+      "daily_consumption": 11,
+      "safety_stock": 22,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 22500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 80,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-116",
+      "name": "Mil-Spec Dairesel Konnektör Seti",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 115,
+      "daily_consumption": 19,
+      "safety_stock": 38,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 26500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 170,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-117",
+      "name": "Termal Arayüz Bakır Isı Borusu",
+      "category": "Mekanik / Termal",
+      "current_stock": 54,
+      "daily_consumption": 7,
+      "safety_stock": 14,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 19000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 60,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-118",
+      "name": "Yüksek Voltaj DC-DC Dönüştürücü",
+      "category": "Güç Sistemleri",
+      "current_stock": 41,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 18500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 60,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-119",
+      "name": "Geniş Bant Anten Besleme Ünitesi",
+      "category": "Haberleşme",
+      "current_stock": 70,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 27000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 60,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-120",
+      "name": "Radar Sinyal İşleme Alt Kartı",
+      "category": "Elektronik / Algılama",
+      "current_stock": 68,
+      "daily_consumption": 9,
+      "safety_stock": 18,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 19500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 90,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-121",
+      "name": "Anti-Jamming GNSS Anten Modülü",
+      "category": "Optik / Seyrüsefer",
+      "current_stock": 51,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 24000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 50,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-122",
+      "name": "Yüksek Sıcaklık Seramik Yalıtkan",
+      "category": "Mekanik / Termal",
+      "current_stock": 52,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 15500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 80,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-123",
+      "name": "Zırhlı Fiber Optik Patch Demeti",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 138,
+      "daily_consumption": 21,
+      "safety_stock": 42,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 24000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 150,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-124",
+      "name": "Akıllı Lityum Batarya Yönetim Kartı",
+      "category": "Güç Sistemleri",
+      "current_stock": 48,
+      "daily_consumption": 6,
+      "safety_stock": 12,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 15000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 60,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-125",
+      "name": "Çok Kanallı Telemetri Kodlayıcı",
+      "category": "Haberleşme",
+      "current_stock": 75,
+      "daily_consumption": 10,
+      "safety_stock": 20,
+      "target_coverage_days": 14,
+      "criticality_level": "HIGH",
+      "daily_stockout_penalty_usd": 20000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 100,
+        "original_eta_days": 3,
+        "revised_eta_days": 15
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-126",
+      "name": "Basınç ve Nem Sensör Dizisi",
+      "category": "Elektronik / Algılama",
+      "current_stock": 118,
+      "daily_consumption": 14,
+      "safety_stock": 28,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 8500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 70,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-127",
+      "name": "Alüminyum CNC Muhafaza Kapağı",
+      "category": "Mekanik / Termal",
+      "current_stock": 189,
+      "daily_consumption": 22,
+      "safety_stock": 44,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 14000,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-128",
+      "name": "Titreşim Sönümleyici Montaj Kiti",
+      "category": "Mekanik / Termal",
+      "current_stock": 149,
+      "daily_consumption": 13,
+      "safety_stock": 26,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 11500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 90,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-129",
+      "name": "Saha Tipi Güç Dağıtım Kutusu",
+      "category": "Güç Sistemleri",
+      "current_stock": 216,
+      "daily_consumption": 22,
+      "safety_stock": 44,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 7500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 180,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-130",
+      "name": "Koaksiyel RF Bağlantı Adaptörü",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 47,
+      "daily_consumption": 5,
+      "safety_stock": 10,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 12500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 30,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-131",
+      "name": "Gündüz Görüş Geniş Açı Lens",
+      "category": "Optik / Seyrüsefer",
+      "current_stock": 52,
+      "daily_consumption": 6,
+      "safety_stock": 12,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 9500,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-132",
+      "name": "Yardımcı Soğutma Fanı Grubu",
+      "category": "Mekanik / Termal",
+      "current_stock": 131,
+      "daily_consumption": 11,
+      "safety_stock": 22,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 12000,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-133",
+      "name": "Şifreli Veri Depolama Bellek Kartı",
+      "category": "Elektronik / Algılama",
+      "current_stock": 160,
+      "daily_consumption": 17,
+      "safety_stock": 34,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 13000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-08",
+        "quantity": 170,
+        "original_eta_days": 4,
+        "revised_eta_days": 16
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-134",
+      "name": "Yüksek Esnekliğe Sahip Sensör Kablosu",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 212,
+      "daily_consumption": 19,
+      "safety_stock": 38,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 10500,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-135",
+      "name": "Kısa Mesafe Telsiz Röle Kartı",
+      "category": "Haberleşme",
+      "current_stock": 154,
+      "daily_consumption": 17,
+      "safety_stock": 34,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 11000,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-136",
+      "name": "Optik Kalibrasyon Filtre Camı",
+      "category": "Optik / Seyrüsefer",
+      "current_stock": 133,
+      "daily_consumption": 12,
+      "safety_stock": 24,
+      "target_coverage_days": 14,
+      "criticality_level": "MEDIUM",
+      "daily_stockout_penalty_usd": 12500,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-137",
+      "name": "Kablo Kanalı Sabitleme Kelepçesi",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 245,
+      "daily_consumption": 22,
+      "safety_stock": 44,
+      "target_coverage_days": 14,
+      "criticality_level": "LOW",
+      "daily_stockout_penalty_usd": 6000,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-138",
+      "name": "Koruyucu Sızdırmazlık Conta Takımı",
+      "category": "Mekanik / Termal",
+      "current_stock": 109,
+      "daily_consumption": 8,
+      "safety_stock": 16,
+      "target_coverage_days": 14,
+      "criticality_level": "LOW",
+      "daily_stockout_penalty_usd": 4000,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 60,
+        "original_eta_days": 2,
+        "revised_eta_days": 14
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-139",
+      "name": "Standart Bakım Test Soketi",
+      "category": "Bağlantı Elemanları",
+      "current_stock": 201,
+      "daily_consumption": 20,
+      "safety_stock": 40,
+      "target_coverage_days": 14,
+      "criticality_level": "LOW",
+      "daily_stockout_penalty_usd": 3500,
+      "in_transit_delayed": null,
+      "is_synthetic": true
+    },
+    {
+      "id": "CMP-140",
+      "name": "Pasif Alüminyum Isı Dağıtıcı Plaka",
+      "category": "Mekanik / Termal",
+      "current_stock": 209,
+      "daily_consumption": 19,
+      "safety_stock": 38,
+      "target_coverage_days": 14,
+      "criticality_level": "LOW",
+      "daily_stockout_penalty_usd": 5500,
+      "in_transit_delayed": {
+        "supplier_id": "SUP-07",
+        "quantity": 130,
+        "original_eta_days": 5,
+        "revised_eta_days": 17
+      },
+      "is_synthetic": true
+    }
+  ],
+  "suppliers": [
+    {
+      "id": "SUP-01",
+      "name": "Akdeniz Deniz Lojistik (Birincil)",
+      "region": "Avrupa Güney",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 15,
+      "reliability_score": 0.62,
+      "route_disruption_risk": 0.78,
+      "fixed_shipping_cost_usd": 4500,
+      "capabilities": {
+        "CMP-101": {
+          "unit_cost": 1200,
+          "max_capacity": 120
+        },
+        "CMP-102": {
+          "unit_cost": 850,
+          "max_capacity": 150
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-02",
+      "name": "Anadolu Ekspres Hava Kargo",
+      "region": "Yurt İçi / Bölgesel",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 2,
+      "reliability_score": 0.95,
+      "route_disruption_risk": 0.12,
+      "fixed_shipping_cost_usd": 9200,
+      "capabilities": {
+        "CMP-101": {
+          "unit_cost": 2150,
+          "max_capacity": 45
+        },
+        "CMP-102": {
+          "unit_cost": 1420,
+          "max_capacity": 60
+        },
+        "CMP-105": {
+          "unit_cost": 2600,
+          "max_capacity": 40
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-03",
+      "name": "Balkan Kara Koridoru Tedarik",
+      "region": "Doğu Avrupa",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 4,
+      "reliability_score": 0.88,
+      "route_disruption_risk": 0.22,
+      "fixed_shipping_cost_usd": 5100,
+      "capabilities": {
+        "CMP-101": {
+          "unit_cost": 1580,
+          "max_capacity": 70
+        },
+        "CMP-102": {
+          "unit_cost": 1080,
+          "max_capacity": 90
+        },
+        "CMP-103": {
+          "unit_cost": 310,
+          "max_capacity": 180
+        },
+        "CMP-104": {
+          "unit_cost": 490,
+          "max_capacity": 100
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-04",
+      "name": "Yerli Savunma Yan Sanayi A.Ş.",
+      "region": "Yurt İçi",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.93,
+      "route_disruption_risk": 0.08,
+      "fixed_shipping_cost_usd": 2400,
+      "capabilities": {
+        "CMP-102": {
+          "unit_cost": 1150,
+          "max_capacity": 50
+        },
+        "CMP-103": {
+          "unit_cost": 295,
+          "max_capacity": 140
+        },
+        "CMP-104": {
+          "unit_cost": 460,
+          "max_capacity": 120
+        },
+        "CMP-105": {
+          "unit_cost": 2250,
+          "max_capacity": 25
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-05",
+      "name": "Asya-Pasifik Konsorsiyumu",
+      "region": "Uzak Doğu",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 14,
+      "reliability_score": 0.58,
+      "route_disruption_risk": 0.82,
+      "fixed_shipping_cost_usd": 6000,
+      "capabilities": {
+        "CMP-103": {
+          "unit_cost": 210,
+          "max_capacity": 300
+        },
+        "CMP-105": {
+          "unit_cost": 1700,
+          "max_capacity": 100
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-06",
+      "name": "Kuzey Çoklu-Mod (Demiryolu + Hava)",
+      "region": "Kuzey Avrupa",
+      "route_mode": "MULTIMODAL",
+      "status": "ACTIVE",
+      "lead_time_days": 5,
+      "reliability_score": 0.84,
+      "route_disruption_risk": 0.31,
+      "fixed_shipping_cost_usd": 6800,
+      "capabilities": {
+        "CMP-101": {
+          "unit_cost": 1490,
+          "max_capacity": 100
+        },
+        "CMP-103": {
+          "unit_cost": 280,
+          "max_capacity": 250
+        },
+        "CMP-105": {
+          "unit_cost": 2050,
+          "max_capacity": 70
+        }
+      },
+      "is_synthetic": false
+    },
+    {
+      "id": "SUP-07",
+      "name": "Doğu Akdeniz Konteyner Hattı",
+      "region": "Doğu Akdeniz",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 16,
+      "reliability_score": 0.59,
+      "route_disruption_risk": 0.81,
+      "fixed_shipping_cost_usd": 5200,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 1396,
+          "max_capacity": 143
+        },
+        "CMP-108": {
+          "unit_cost": 969,
+          "max_capacity": 188
+        },
+        "CMP-110": {
+          "unit_cost": 1342,
+          "max_capacity": 228
+        },
+        "CMP-112": {
+          "unit_cost": 1080,
+          "max_capacity": 265
+        },
+        "CMP-114": {
+          "unit_cost": 912,
+          "max_capacity": 168
+        },
+        "CMP-116": {
+          "unit_cost": 234,
+          "max_capacity": 135
+        },
+        "CMP-118": {
+          "unit_cost": 747,
+          "max_capacity": 232
+        },
+        "CMP-120": {
+          "unit_cost": 1246,
+          "max_capacity": 158
+        },
+        "CMP-122": {
+          "unit_cost": 335,
+          "max_capacity": 178
+        },
+        "CMP-124": {
+          "unit_cost": 831,
+          "max_capacity": 151
+        },
+        "CMP-126": {
+          "unit_cost": 389,
+          "max_capacity": 267
+        },
+        "CMP-128": {
+          "unit_cost": 269,
+          "max_capacity": 205
+        },
+        "CMP-130": {
+          "unit_cost": 202,
+          "max_capacity": 256
+        },
+        "CMP-132": {
+          "unit_cost": 309,
+          "max_capacity": 185
+        },
+        "CMP-134": {
+          "unit_cost": 219,
+          "max_capacity": 271
+        },
+        "CMP-136": {
+          "unit_cost": 440,
+          "max_capacity": 182
+        },
+        "CMP-138": {
+          "unit_cost": 171,
+          "max_capacity": 261
+        },
+        "CMP-140": {
+          "unit_cost": 232,
+          "max_capacity": 173
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-08",
+      "name": "Hint Okyanusu Deniz Taşımacılık",
+      "region": "Güney Asya",
+      "route_mode": "SEA",
+      "status": "DISRUPTED",
+      "lead_time_days": 17,
+      "reliability_score": 0.55,
+      "route_disruption_risk": 0.85,
+      "fixed_shipping_cost_usd": 6400,
+      "capabilities": {
+        "CMP-107": {
+          "unit_cost": 1633,
+          "max_capacity": 131
+        },
+        "CMP-109": {
+          "unit_cost": 1906,
+          "max_capacity": 200
+        },
+        "CMP-111": {
+          "unit_cost": 1978,
+          "max_capacity": 187
+        },
+        "CMP-113": {
+          "unit_cost": 1733,
+          "max_capacity": 183
+        },
+        "CMP-115": {
+          "unit_cost": 252,
+          "max_capacity": 258
+        },
+        "CMP-117": {
+          "unit_cost": 423,
+          "max_capacity": 253
+        },
+        "CMP-119": {
+          "unit_cost": 650,
+          "max_capacity": 187
+        },
+        "CMP-121": {
+          "unit_cost": 1080,
+          "max_capacity": 165
+        },
+        "CMP-123": {
+          "unit_cost": 312,
+          "max_capacity": 187
+        },
+        "CMP-125": {
+          "unit_cost": 719,
+          "max_capacity": 239
+        },
+        "CMP-127": {
+          "unit_cost": 484,
+          "max_capacity": 249
+        },
+        "CMP-129": {
+          "unit_cost": 539,
+          "max_capacity": 210
+        },
+        "CMP-131": {
+          "unit_cost": 667,
+          "max_capacity": 140
+        },
+        "CMP-133": {
+          "unit_cost": 604,
+          "max_capacity": 264
+        },
+        "CMP-135": {
+          "unit_cost": 511,
+          "max_capacity": 272
+        },
+        "CMP-137": {
+          "unit_cost": 138,
+          "max_capacity": 257
+        },
+        "CMP-139": {
+          "unit_cost": 184,
+          "max_capacity": 197
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-09",
+      "name": "Kuzey Atlantik Deniz Koridoru",
+      "region": "Kuzey Avrupa",
+      "route_mode": "SEA",
+      "status": "ACTIVE",
+      "lead_time_days": 9,
+      "reliability_score": 0.83,
+      "route_disruption_risk": 0.27,
+      "fixed_shipping_cost_usd": 5600,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 1417,
+          "max_capacity": 249
+        },
+        "CMP-107": {
+          "unit_cost": 1650,
+          "max_capacity": 257
+        },
+        "CMP-109": {
+          "unit_cost": 1807,
+          "max_capacity": 247
+        },
+        "CMP-115": {
+          "unit_cost": 267,
+          "max_capacity": 143
+        },
+        "CMP-117": {
+          "unit_cost": 414,
+          "max_capacity": 186
+        },
+        "CMP-120": {
+          "unit_cost": 1295,
+          "max_capacity": 214
+        },
+        "CMP-123": {
+          "unit_cost": 299,
+          "max_capacity": 272
+        },
+        "CMP-125": {
+          "unit_cost": 707,
+          "max_capacity": 174
+        },
+        "CMP-126": {
+          "unit_cost": 380,
+          "max_capacity": 218
+        },
+        "CMP-127": {
+          "unit_cost": 477,
+          "max_capacity": 260
+        },
+        "CMP-129": {
+          "unit_cost": 531,
+          "max_capacity": 219
+        },
+        "CMP-131": {
+          "unit_cost": 678,
+          "max_capacity": 258
+        },
+        "CMP-132": {
+          "unit_cost": 317,
+          "max_capacity": 162
+        },
+        "CMP-133": {
+          "unit_cost": 603,
+          "max_capacity": 208
+        },
+        "CMP-134": {
+          "unit_cost": 216,
+          "max_capacity": 182
+        },
+        "CMP-138": {
+          "unit_cost": 162,
+          "max_capacity": 152
+        },
+        "CMP-139": {
+          "unit_cost": 174,
+          "max_capacity": 183
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-10",
+      "name": "Trakya Hızlı Hava Lojistik",
+      "region": "Yurt İçi / Batı",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 2,
+      "reliability_score": 0.96,
+      "route_disruption_risk": 0.09,
+      "fixed_shipping_cost_usd": 9800,
+      "capabilities": {
+        "CMP-107": {
+          "unit_cost": 2878,
+          "max_capacity": 29
+        },
+        "CMP-108": {
+          "unit_cost": 1791,
+          "max_capacity": 35
+        },
+        "CMP-109": {
+          "unit_cost": 3276,
+          "max_capacity": 41
+        },
+        "CMP-110": {
+          "unit_cost": 2429,
+          "max_capacity": 60
+        },
+        "CMP-111": {
+          "unit_cost": 3583,
+          "max_capacity": 57
+        },
+        "CMP-116": {
+          "unit_cost": 370,
+          "max_capacity": 36
+        },
+        "CMP-122": {
+          "unit_cost": 649,
+          "max_capacity": 42
+        },
+        "CMP-123": {
+          "unit_cost": 554,
+          "max_capacity": 57
+        },
+        "CMP-125": {
+          "unit_cost": 1190,
+          "max_capacity": 65
+        },
+        "CMP-126": {
+          "unit_cost": 719,
+          "max_capacity": 39
+        },
+        "CMP-139": {
+          "unit_cost": 332,
+          "max_capacity": 49
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-11",
+      "name": "Orta Avrupa Ekspres Hava Kargo",
+      "region": "Orta Avrupa",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.94,
+      "route_disruption_risk": 0.13,
+      "fixed_shipping_cost_usd": 11400,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 2400,
+          "max_capacity": 62
+        },
+        "CMP-108": {
+          "unit_cost": 1702,
+          "max_capacity": 42
+        },
+        "CMP-109": {
+          "unit_cost": 3393,
+          "max_capacity": 52
+        },
+        "CMP-111": {
+          "unit_cost": 3431,
+          "max_capacity": 34
+        },
+        "CMP-112": {
+          "unit_cost": 2021,
+          "max_capacity": 60
+        },
+        "CMP-113": {
+          "unit_cost": 2753,
+          "max_capacity": 65
+        },
+        "CMP-114": {
+          "unit_cost": 1423,
+          "max_capacity": 31
+        },
+        "CMP-115": {
+          "unit_cost": 487,
+          "max_capacity": 28
+        },
+        "CMP-117": {
+          "unit_cost": 756,
+          "max_capacity": 54
+        },
+        "CMP-118": {
+          "unit_cost": 1337,
+          "max_capacity": 60
+        },
+        "CMP-119": {
+          "unit_cost": 1192,
+          "max_capacity": 27
+        },
+        "CMP-122": {
+          "unit_cost": 569,
+          "max_capacity": 29
+        },
+        "CMP-124": {
+          "unit_cost": 1490,
+          "max_capacity": 60
+        },
+        "CMP-125": {
+          "unit_cost": 1271,
+          "max_capacity": 30
+        },
+        "CMP-127": {
+          "unit_cost": 832,
+          "max_capacity": 40
+        },
+        "CMP-128": {
+          "unit_cost": 449,
+          "max_capacity": 38
+        },
+        "CMP-132": {
+          "unit_cost": 551,
+          "max_capacity": 44
+        },
+        "CMP-133": {
+          "unit_cost": 1103,
+          "max_capacity": 56
+        },
+        "CMP-135": {
+          "unit_cost": 864,
+          "max_capacity": 51
+        },
+        "CMP-138": {
+          "unit_cost": 288,
+          "max_capacity": 46
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-12",
+      "name": "Ege Acil Savunma Hava Köprüsü",
+      "region": "Yurt İçi / Ege",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 1,
+      "reliability_score": 0.97,
+      "route_disruption_risk": 0.07,
+      "fixed_shipping_cost_usd": 12800,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 2428,
+          "max_capacity": 25
+        },
+        "CMP-107": {
+          "unit_cost": 3047,
+          "max_capacity": 48
+        },
+        "CMP-112": {
+          "unit_cost": 2061,
+          "max_capacity": 33
+        },
+        "CMP-113": {
+          "unit_cost": 2784,
+          "max_capacity": 29
+        },
+        "CMP-114": {
+          "unit_cost": 1425,
+          "max_capacity": 46
+        },
+        "CMP-117": {
+          "unit_cost": 709,
+          "max_capacity": 29
+        },
+        "CMP-119": {
+          "unit_cost": 1031,
+          "max_capacity": 52
+        },
+        "CMP-120": {
+          "unit_cost": 2432,
+          "max_capacity": 38
+        },
+        "CMP-121": {
+          "unit_cost": 1927,
+          "max_capacity": 40
+        },
+        "CMP-131": {
+          "unit_cost": 1084,
+          "max_capacity": 26
+        },
+        "CMP-134": {
+          "unit_cost": 366,
+          "max_capacity": 54
+        },
+        "CMP-137": {
+          "unit_cost": 256,
+          "max_capacity": 58
+        },
+        "CMP-140": {
+          "unit_cost": 385,
+          "max_capacity": 25
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-13",
+      "name": "Körfez Hava Kargo Konsorsiyumu",
+      "region": "Orta Doğu",
+      "route_mode": "AIR",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.92,
+      "route_disruption_risk": 0.16,
+      "fixed_shipping_cost_usd": 10500,
+      "capabilities": {
+        "CMP-110": {
+          "unit_cost": 2584,
+          "max_capacity": 25
+        },
+        "CMP-115": {
+          "unit_cost": 425,
+          "max_capacity": 25
+        },
+        "CMP-116": {
+          "unit_cost": 376,
+          "max_capacity": 57
+        },
+        "CMP-118": {
+          "unit_cost": 1278,
+          "max_capacity": 31
+        },
+        "CMP-120": {
+          "unit_cost": 2173,
+          "max_capacity": 27
+        },
+        "CMP-121": {
+          "unit_cost": 1920,
+          "max_capacity": 51
+        },
+        "CMP-123": {
+          "unit_cost": 502,
+          "max_capacity": 61
+        },
+        "CMP-124": {
+          "unit_cost": 1331,
+          "max_capacity": 51
+        },
+        "CMP-129": {
+          "unit_cost": 1018,
+          "max_capacity": 56
+        },
+        "CMP-130": {
+          "unit_cost": 310,
+          "max_capacity": 52
+        },
+        "CMP-136": {
+          "unit_cost": 792,
+          "max_capacity": 52
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-14",
+      "name": "İç Anadolu Savunma Kara Lojistik",
+      "region": "Yurt İçi",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.93,
+      "route_disruption_risk": 0.1,
+      "fixed_shipping_cost_usd": 2600,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 1815,
+          "max_capacity": 138
+        },
+        "CMP-107": {
+          "unit_cost": 1997,
+          "max_capacity": 92
+        },
+        "CMP-108": {
+          "unit_cost": 1295,
+          "max_capacity": 123
+        },
+        "CMP-109": {
+          "unit_cost": 2393,
+          "max_capacity": 88
+        },
+        "CMP-111": {
+          "unit_cost": 2610,
+          "max_capacity": 93
+        },
+        "CMP-114": {
+          "unit_cost": 1144,
+          "max_capacity": 148
+        },
+        "CMP-115": {
+          "unit_cost": 327,
+          "max_capacity": 107
+        },
+        "CMP-116": {
+          "unit_cost": 299,
+          "max_capacity": 122
+        },
+        "CMP-117": {
+          "unit_cost": 534,
+          "max_capacity": 88
+        },
+        "CMP-120": {
+          "unit_cost": 1663,
+          "max_capacity": 60
+        },
+        "CMP-128": {
+          "unit_cost": 339,
+          "max_capacity": 74
+        },
+        "CMP-129": {
+          "unit_cost": 695,
+          "max_capacity": 150
+        },
+        "CMP-132": {
+          "unit_cost": 414,
+          "max_capacity": 75
+        },
+        "CMP-136": {
+          "unit_cost": 576,
+          "max_capacity": 125
+        },
+        "CMP-137": {
+          "unit_cost": 175,
+          "max_capacity": 82
+        },
+        "CMP-139": {
+          "unit_cost": 232,
+          "max_capacity": 131
+        },
+        "CMP-140": {
+          "unit_cost": 318,
+          "max_capacity": 75
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-15",
+      "name": "Marmara Endüstriyel Tedarik A.Ş.",
+      "region": "Yurt İçi",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 3,
+      "reliability_score": 0.91,
+      "route_disruption_risk": 0.11,
+      "fixed_shipping_cost_usd": 2900,
+      "capabilities": {
+        "CMP-107": {
+          "unit_cost": 2191,
+          "max_capacity": 134
+        },
+        "CMP-110": {
+          "unit_cost": 1768,
+          "max_capacity": 114
+        },
+        "CMP-112": {
+          "unit_cost": 1542,
+          "max_capacity": 123
+        },
+        "CMP-113": {
+          "unit_cost": 2187,
+          "max_capacity": 83
+        },
+        "CMP-115": {
+          "unit_cost": 337,
+          "max_capacity": 82
+        },
+        "CMP-116": {
+          "unit_cost": 282,
+          "max_capacity": 116
+        },
+        "CMP-117": {
+          "unit_cost": 539,
+          "max_capacity": 140
+        },
+        "CMP-118": {
+          "unit_cost": 964,
+          "max_capacity": 138
+        },
+        "CMP-121": {
+          "unit_cost": 1299,
+          "max_capacity": 97
+        },
+        "CMP-131": {
+          "unit_cost": 915,
+          "max_capacity": 138
+        },
+        "CMP-135": {
+          "unit_cost": 713,
+          "max_capacity": 65
+        },
+        "CMP-138": {
+          "unit_cost": 214,
+          "max_capacity": 56
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-16",
+      "name": "Tuna Kara Koridoru Nakliyat",
+      "region": "Orta Avrupa",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 4,
+      "reliability_score": 0.88,
+      "route_disruption_risk": 0.19,
+      "fixed_shipping_cost_usd": 4600,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 1932,
+          "max_capacity": 108
+        },
+        "CMP-108": {
+          "unit_cost": 1297,
+          "max_capacity": 132
+        },
+        "CMP-112": {
+          "unit_cost": 1498,
+          "max_capacity": 63
+        },
+        "CMP-113": {
+          "unit_cost": 2129,
+          "max_capacity": 125
+        },
+        "CMP-119": {
+          "unit_cost": 874,
+          "max_capacity": 61
+        },
+        "CMP-123": {
+          "unit_cost": 417,
+          "max_capacity": 110
+        },
+        "CMP-124": {
+          "unit_cost": 1067,
+          "max_capacity": 140
+        },
+        "CMP-125": {
+          "unit_cost": 885,
+          "max_capacity": 65
+        },
+        "CMP-126": {
+          "unit_cost": 476,
+          "max_capacity": 68
+        },
+        "CMP-127": {
+          "unit_cost": 643,
+          "max_capacity": 115
+        },
+        "CMP-128": {
+          "unit_cost": 346,
+          "max_capacity": 143
+        },
+        "CMP-129": {
+          "unit_cost": 722,
+          "max_capacity": 132
+        },
+        "CMP-132": {
+          "unit_cost": 426,
+          "max_capacity": 68
+        },
+        "CMP-133": {
+          "unit_cost": 755,
+          "max_capacity": 119
+        },
+        "CMP-135": {
+          "unit_cost": 681,
+          "max_capacity": 121
+        },
+        "CMP-137": {
+          "unit_cost": 187,
+          "max_capacity": 90
+        },
+        "CMP-140": {
+          "unit_cost": 302,
+          "max_capacity": 125
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-17",
+      "name": "Kafkasya Transit Kara Lojistik",
+      "region": "Doğu Komşu",
+      "route_mode": "ROAD",
+      "status": "ACTIVE",
+      "lead_time_days": 5,
+      "reliability_score": 0.86,
+      "route_disruption_risk": 0.23,
+      "fixed_shipping_cost_usd": 5200,
+      "capabilities": {
+        "CMP-109": {
+          "unit_cost": 2298,
+          "max_capacity": 150
+        },
+        "CMP-111": {
+          "unit_cost": 2397,
+          "max_capacity": 68
+        },
+        "CMP-114": {
+          "unit_cost": 1147,
+          "max_capacity": 109
+        },
+        "CMP-122": {
+          "unit_cost": 425,
+          "max_capacity": 97
+        },
+        "CMP-124": {
+          "unit_cost": 1054,
+          "max_capacity": 106
+        },
+        "CMP-125": {
+          "unit_cost": 969,
+          "max_capacity": 149
+        },
+        "CMP-126": {
+          "unit_cost": 485,
+          "max_capacity": 143
+        },
+        "CMP-130": {
+          "unit_cost": 256,
+          "max_capacity": 139
+        },
+        "CMP-131": {
+          "unit_cost": 854,
+          "max_capacity": 63
+        },
+        "CMP-133": {
+          "unit_cost": 781,
+          "max_capacity": 56
+        },
+        "CMP-134": {
+          "unit_cost": 278,
+          "max_capacity": 112
+        },
+        "CMP-138": {
+          "unit_cost": 216,
+          "max_capacity": 115
+        },
+        "CMP-139": {
+          "unit_cost": 242,
+          "max_capacity": 83
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-18",
+      "name": "Baltık Demiryolu + Kara Hattı",
+      "region": "Kuzey Avrupa",
+      "route_mode": "MULTIMODAL",
+      "status": "ACTIVE",
+      "lead_time_days": 6,
+      "reliability_score": 0.85,
+      "route_disruption_risk": 0.28,
+      "fixed_shipping_cost_usd": 6600,
+      "capabilities": {
+        "CMP-112": {
+          "unit_cost": 1403,
+          "max_capacity": 85
+        },
+        "CMP-119": {
+          "unit_cost": 762,
+          "max_capacity": 107
+        },
+        "CMP-120": {
+          "unit_cost": 1550,
+          "max_capacity": 93
+        },
+        "CMP-121": {
+          "unit_cost": 1293,
+          "max_capacity": 78
+        },
+        "CMP-123": {
+          "unit_cost": 366,
+          "max_capacity": 168
+        },
+        "CMP-126": {
+          "unit_cost": 464,
+          "max_capacity": 106
+        },
+        "CMP-130": {
+          "unit_cost": 222,
+          "max_capacity": 125
+        },
+        "CMP-132": {
+          "unit_cost": 373,
+          "max_capacity": 170
+        },
+        "CMP-137": {
+          "unit_cost": 175,
+          "max_capacity": 163
+        },
+        "CMP-138": {
+          "unit_cost": 200,
+          "max_capacity": 171
+        },
+        "CMP-139": {
+          "unit_cost": 205,
+          "max_capacity": 172
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-19",
+      "name": "İpek Yolu Çoklu-Mod Koridoru",
+      "region": "Orta Asya",
+      "route_mode": "MULTIMODAL",
+      "status": "ACTIVE",
+      "lead_time_days": 7,
+      "reliability_score": 0.81,
+      "route_disruption_risk": 0.35,
+      "fixed_shipping_cost_usd": 7400,
+      "capabilities": {
+        "CMP-106": {
+          "unit_cost": 1746,
+          "max_capacity": 146
+        },
+        "CMP-107": {
+          "unit_cost": 1843,
+          "max_capacity": 123
+        },
+        "CMP-108": {
+          "unit_cost": 1194,
+          "max_capacity": 162
+        },
+        "CMP-114": {
+          "unit_cost": 1009,
+          "max_capacity": 159
+        },
+        "CMP-118": {
+          "unit_cost": 940,
+          "max_capacity": 165
+        },
+        "CMP-122": {
+          "unit_cost": 391,
+          "max_capacity": 159
+        },
+        "CMP-124": {
+          "unit_cost": 1001,
+          "max_capacity": 113
+        },
+        "CMP-127": {
+          "unit_cost": 568,
+          "max_capacity": 95
+        },
+        "CMP-128": {
+          "unit_cost": 320,
+          "max_capacity": 144
+        },
+        "CMP-129": {
+          "unit_cost": 669,
+          "max_capacity": 181
+        },
+        "CMP-131": {
+          "unit_cost": 767,
+          "max_capacity": 119
+        },
+        "CMP-134": {
+          "unit_cost": 272,
+          "max_capacity": 86
+        },
+        "CMP-135": {
+          "unit_cost": 633,
+          "max_capacity": 110
+        },
+        "CMP-136": {
+          "unit_cost": 523,
+          "max_capacity": 149
+        }
+      },
+      "is_synthetic": true
+    },
+    {
+      "id": "SUP-20",
+      "name": "Alpler Kombine Taşımacılık",
+      "region": "Batı Avrupa",
+      "route_mode": "MULTIMODAL",
+      "status": "ACTIVE",
+      "lead_time_days": 5,
+      "reliability_score": 0.87,
+      "route_disruption_risk": 0.24,
+      "fixed_shipping_cost_usd": 6200,
+      "capabilities": {
+        "CMP-109": {
+          "unit_cost": 2174,
+          "max_capacity": 157
+        },
+        "CMP-110": {
+          "unit_cost": 1661,
+          "max_capacity": 124
+        },
+        "CMP-111": {
+          "unit_cost": 2412,
+          "max_capacity": 172
+        },
+        "CMP-113": {
+          "unit_cost": 2004,
+          "max_capacity": 118
+        },
+        "CMP-115": {
+          "unit_cost": 325,
+          "max_capacity": 183
+        },
+        "CMP-116": {
+          "unit_cost": 282,
+          "max_capacity": 82
+        },
+        "CMP-117": {
+          "unit_cost": 482,
+          "max_capacity": 166
+        },
+        "CMP-125": {
+          "unit_cost": 846,
+          "max_capacity": 176
+        },
+        "CMP-133": {
+          "unit_cost": 705,
+          "max_capacity": 159
+        },
+        "CMP-140": {
+          "unit_cost": 290,
+          "max_capacity": 108
+        }
+      },
+      "is_synthetic": true
+    }
+  ],
+  "stress_test_presets": [
+    {
+      "id": "TEST-1A",
+      "name": "Tüketim Artışı (+%40)",
+      "changes": {
+        "CMP-101.daily_consumption": 13,
+        "CMP-105.daily_consumption": 10
+      },
+      "expected_behavior": "Stok ömrü 2-3 güne düşer; sistem hızlı hava kargoya (SUP-02) veya bölünmüş siparişe yönelir.",
+      "is_synthetic": false
+    },
+    {
+      "id": "TEST-1B",
+      "name": "Alternatif Tedarikçi Kapasite Şoku",
+      "changes": {
+        "SUP-02.capabilities.CMP-101.max_capacity": 20,
+        "SUP-03.lead_time_days": 7
+      },
+      "expected_behavior": "Tek tedarikçi yetersiz kalır; sistem bölünmüş tedarik (split-order) önerisi üretir.",
+      "is_synthetic": false
+    },
+    {
+      "id": "TEST-1C",
+      "name": "Otonomi Bütçe Eşiği Daraltma",
+      "changes": {
+        "governance_rules.auto_approve_budget_limit": 30000
+      },
+      "expected_behavior": "Daha önce otonom onaylanan siparişler Yönetici Onayı / Kriz Masası statüsüne geçer.",
+      "is_synthetic": false
+    }
+  ]
+}
