@@ -1,0 +1,15 @@
+[project]
+name = "autodefense"
+version = "0.1.0"
+description = "AUTODEFENSE Senaryo 1 (Arka Hat) - Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
