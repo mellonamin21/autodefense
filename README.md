@@ -49,7 +49,24 @@ Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
 
 ---
 
-## 3. Dokümantasyon
+## 3. Genişletilmiş Sentetik Veri Seti (Stres & Ölçek Testi)
+
+> **Uyarı:** `Sentetik veri: test amaçlıdır, gerçek dünya doğruluğunu kanıtlamaz.`
+
+Orijinal yarışma verisine ([data/senaryo-1-tedarik-verisi.json](data/senaryo-1-tedarik-verisi.json)) dokunmadan, karar motorunu ve arayüzü daha büyük ve zorlayıcı koşullarda test etmek için `data/synthetic/` altında deterministik sentetik veri üretilir:
+
+- **Üretim komutu (sabit `SEED = 42`):**
+  ```powershell
+  .\.venv\Scripts\python.exe scripts\generate_synthetic_data.py
+  ```
+- **Üretilen dosyalar:**
+  - `data/synthetic/senaryo-1-genisletilmis.json`: **40 bileşen** (5 orijinal `is_synthetic: false` + 35 sentetik `is_synthetic: true`), **20 tedarikçi** (6 orijinal + 14 sentetik), **219 yetkinlik çifti** (`AIR` her zaman `SEA`'dan daha hızlı ve pahalıdır; tüm referanslar doğrulamalıdır).
+  - `data/synthetic/senaryolar.json`: **60 senaryo** (3 orijinal `TEST-1A/1B/1C` + 57 sentetik senaryo: *Normal Durum, Liman Kapanması, Talep Artışı, Kapasite Düşüşü, Çoklu Kriz, Yetersiz Bütçe, Alternatif Tedarikçi Kalmaması*).
+- **Arayüzde kullanım:** Uygulama varsayılan olarak **Orijinal Veri** ile açılır; kenar çubuğunun üstündeki **Veri Kaynağı** seçicisinden **Sentetik Veri** moduna geçilebilir. Sentetik modda ekranda ve indirilen CSV raporlarında zorunlu uyarı notu otomatik yer alır.
+
+---
+
+## 4. Dokümantasyon
 
 - [docs/ybs-surec-ve-yetki-paketi.md](docs/ybs-surec-ve-yetki-paketi.md) — As-Is → To-Be Mermaid akışları, Yetki Matrisi, KPI Kartı ve El Hesabı Doğrulama Tablosu
 - [docs/sunum-ve-demo-akisi.md](docs/sunum-ve-demo-akisi.md) — 9 slaytlık 7 dk sunum iskeleti, 3 dk canlı demo akışı ve jüri Q&A hazırlığı

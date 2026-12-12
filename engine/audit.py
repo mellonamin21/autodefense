@@ -165,11 +165,13 @@ class AuditLog:
             for e in self.entries
         ]
 
-    def to_csv(self) -> str:
-        """Denetim izini CSV metni olarak dışa aktarır."""
+    def to_csv(self, notice: str | None = None) -> str:
+        """Denetim izini CSV metni olarak dışa aktarır (sentetik modda uyarı satırı ekler)."""
         records = self.to_records()
         fieldnames = ["Zaman (UTC)", "İşlem", "Aktör", "Hedef", "Seviye", "Detay", "Gerekçe"]
         buf = io.StringIO()
+        if notice:
+            buf.write(f"# {notice}\n")
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(records)
