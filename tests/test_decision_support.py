@@ -431,3 +431,20 @@ def test_h_decision_deadline_and_delay_scenarios(scenario_bundle):
     # Erteleme arttıkça (0 -> 1 -> 2 gün) 14G duruş cezası veya kritik stoksuz gün kötüleşir
     p0, p1, p2 = dl.delay_scenarios
     assert p2.penalty_total >= p1.penalty_total >= p0.penalty_total
+
+
+def test_whatif_preset_to_changes_and_low_criticality_weight(scenario_bundle):
+    from engine.whatif import PRESETS, apply_scenario_changes, preset_to_changes
+    from engine.ybs_rules import resolve_ybs_rules
+
+    state, rules, _ = scenario_bundle
+    r_obj = resolve_ybs_rules(rules, state)
+    assert "LOW" in r_obj.criticality_weights and r_obj.criticality_weights["LOW"] > 0
+
+    for name, preset in PRESETS.items():
+        st_copy = clone(state)
+        ru_copy = dict(rules)
+        changes = preset_to_changes(preset)
+        assert changes, f"Preset boş dönüştü: {name}"
+        apply_scenario_changes(st_copy, ru_copy, changes)
+
