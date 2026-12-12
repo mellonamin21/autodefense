@@ -3,9 +3,11 @@ import json
 import math
 from pathlib import Path
 
-ORIGINAL_DATA_PATH = "data/senaryo-1-tedarik-verisi.json"
-SYNTHETIC_DATA_PATH = "data/synthetic/senaryo-1-genisletilmis.json"
-SYNTHETIC_SCENARIOS_PATH = "data/synthetic/senaryolar.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ORIGINAL_DATA_PATH = REPO_ROOT / "data" / "senaryo-1-tedarik-verisi.json"
+SYNTHETIC_DATA_PATH = REPO_ROOT / "data" / "synthetic" / "senaryo-1-genisletilmis.json"
+SYNTHETIC_SCENARIOS_PATH = REPO_ROOT / "data" / "synthetic" / "senaryolar.json"
+DEFAULT_RULES_PATH = REPO_ROOT / "rules" / "rules.json"
 SYNTHETIC_NOTICE = "Sentetik veri: test amaçlıdır, gerçek dünya doğruluğunu kanıtlamaz."
 
 
@@ -110,7 +112,7 @@ def load_scenarios(path=SYNTHETIC_SCENARIOS_PATH):
     raise ValueError("Senaryo JSON dosyası liste veya sözlük olmalıdır.")
 
 
-def load_rules(state, path="rules/rules.json"):
+def load_rules(state, path=DEFAULT_RULES_PATH):
     """Önce rules/rules.json tabanını yükler, ardından state['governance_rules'] üzerine yazar."""
     rules = {"max_risk_manager": 0.55}
     p = Path(path)

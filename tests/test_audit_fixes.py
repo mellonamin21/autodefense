@@ -38,17 +38,20 @@ def test_01_disrupted_supplier_excluded_from_allocation():
         assert disrupted == [], f"{pname} DISRUPTED tedarikçiye sipariş verdi: {disrupted}"
 
 
-def test_02_plan_level_gt_0_blocks_autonomous_execution():
+def test_02_auto_lines_total_gt_auto_limit_blocks_autonomous_execution():
     log = AuditLog()
     log.detect("DIS-PORT-01")
-    with pytest.raises(ValueError, match="Plan"):
-        log.auto_execute("CMP-101/SUP-03", "Otonom satır", level=Level.AUTO, plan_level=Level.CRISIS)
+    # Karar 2: plandaki otonom satır toplamı otonom limiti aşıyorsa engellenir
+    with pytest.raises(ValueError, match="toplam"):
+        log.auto_execute("CMP-101/SUP-03", "Otonom satır", level=Level.AUTO, auto_total=55000, auto_limit=50000)
 
-    # Arayüzde başlangıç planı Seviye 2 iken toplu otonom butonu kilitli olmalı
+    # Arayüzde başlangıç Dengeli (toplam 37.133 $ <= 50k $) izinlidir; TEST-1C (30k $)'da kilitlenir
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     assert not at.exception
-    assert not any(b.key == "ybs_batch_auto" for b in at.button), "Plan Seviye 2 iken toplu otonom butonu görünmemeli"
+    assert any(b.key == "ybs_batch_auto" for b in at.button)
+    at.sidebar.button[2].click().run()  # TEST-1C: 30.000 $
+    assert not any(b.key == "ybs_batch_auto" for b in at.button)
 
 
 def test_03_supplier_slider_uses_scenario_state_not_base():
