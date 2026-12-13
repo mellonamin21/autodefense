@@ -285,3 +285,33 @@ def test_ui_dynamic_help_captions_reflect_live_rules_without_hardcoding():
     assert not at.exception
     captions_1c = " ".join(c.value for c in at.caption)
     assert "30.000 $" in captions_1c
+
+    w_auto = at.sidebar.number_input(key="rule_auto_limit")
+    assert w_auto.value == 30000
+    assert "30.000 $" in w_auto.help and "50.000 $" not in w_auto.help
+    assert "S-00 (≤ 30.000 $)" in w_auto.help
+    assert "S-00 / S-03" not in w_auto.help
+
+    # Yönetici limiti, risk eşikleri, aşım % ve bütçe değişince tooltip sayıları canlı güncellenmeli
+    at.sidebar.number_input(key="rule_manager_limit").set_value(400000).run()
+    at.sidebar.slider(key="rule_max_risk_manager").set_value(0.65).run()
+    at.sidebar.slider(key="rule_max_risk_auto").set_value(0.20).run()
+    at.sidebar.slider(key="rule_max_overrun_pct").set_value(25).run()
+    at.sidebar.number_input(key="rule_total_budget").set_value(500000).run()
+    assert not at.exception
+
+    w_mgr = at.sidebar.number_input(key="rule_manager_limit")
+    assert w_mgr.value == 400000 and "400.000 $" in w_mgr.help and "250.000 $" not in w_mgr.help
+
+    w_ra = at.sidebar.slider(key="rule_max_risk_auto")
+    assert w_ra.value == 0.20 and "0.20" in w_ra.help and "0.25" not in w_ra.help
+    assert "S-00 (≤ 0.20)" in w_ra.help and "S-00 / S-04" not in w_ra.help
+
+    w_rm = at.sidebar.slider(key="rule_max_risk_manager")
+    assert w_rm.value == 0.65 and "0.65" in w_rm.help and "0.55" not in w_rm.help
+
+    w_ov = at.sidebar.slider(key="rule_max_overrun_pct")
+    assert w_ov.value == 25 and "%25" in w_ov.help and "%15" not in w_ov.help
+
+    w_tb = at.sidebar.number_input(key="rule_total_budget")
+    assert w_tb.value == 500000 and "500.000 $" in w_tb.help and "350.000 $" not in w_tb.help

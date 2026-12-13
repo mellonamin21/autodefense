@@ -449,6 +449,12 @@ max_budget_hi = max(2_000_000, int(rules["total_budget"] * 2))
 with sb.expander("Yetki kuralları (YBS)", expanded=True):
     default_mgr_limit = int(rules["manager_limit"])
     default_mgr_risk = float(rules["max_risk_manager"])
+    cur_auto_limit = int(st.session_state.get("rule_auto_limit", rules["auto_limit"]))
+    cur_mgr_limit = int(st.session_state.get("rule_manager_limit", default_mgr_limit))
+    cur_risk_auto = float(st.session_state.get("rule_max_risk_auto", rules["max_risk_auto"]))
+    cur_risk_mgr = float(st.session_state.get("rule_max_risk_manager", default_mgr_risk))
+    cur_overrun_pct = int(st.session_state.get("rule_max_overrun_pct", rules["max_overrun_pct"]))
+    cur_total_budget = int(st.session_state.get("rule_total_budget", rules["total_budget"]))
     rules["auto_limit"] = w_number(
         "Otonom limit ($)",
         0,
@@ -459,8 +465,9 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         on_change=_sync_auto_le_manager_limit,
         args=(default_mgr_limit,),
         help=(
-            f"S-00 / S-03 / S-06 / S-07 / S-08: Satır veya kümülatif tutar bu eşiği "
-            f"({usd(rules['auto_limit'])}) aşarsa Yönetici Onayı (Seviye 1) gerekir."
+            f"S-00 (≤ {usd(cur_auto_limit)}): otonom sınır. "
+            f"S-03 / S-06 / S-07 / S-08 (> {usd(cur_auto_limit)}): satır veya kümülatif tutar "
+            "bu eşiği aşarsa Yönetici Onayı (Seviye 1) gerekir."
         ),
     )
     rules["manager_limit"] = w_number(
@@ -473,7 +480,7 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         on_change=_sync_auto_le_manager_limit,
         args=(default_mgr_limit,),
         help=(
-            f"S-01 / P-05: Satır veya plan toplamı bu eşiği ({usd(default_mgr_limit)}) "
+            f"S-01 / P-05: Satır veya plan toplamı bu eşiği ({usd(cur_mgr_limit)}) "
             "aşarsa Kriz Masası (Seviye 2) gerekir."
         ),
     )
@@ -487,8 +494,9 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         on_change=_sync_auto_le_manager_risk,
         args=(default_mgr_risk,),
         help=(
-            f"S-00 / S-04: Rota kesinti riski bu eşiği ({float(rules['max_risk_auto']):.2f}) "
-            "aşarsa Seviye 1 (Yönetici Onayı) tetiklenir."
+            f"S-00 (≤ {cur_risk_auto:.2f}): otonom risk sınırı. "
+            f"S-04 (> {cur_risk_auto:.2f}): rota kesinti riski bu eşiği aşarsa "
+            "Seviye 1 (Yönetici Onayı) tetiklenir."
         ),
     )
     rules["max_risk_manager"] = w_slider(
@@ -501,7 +509,7 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         on_change=_sync_auto_le_manager_risk,
         args=(default_mgr_risk,),
         help=(
-            f"S-02: Rota kesinti riski bu eşiği ({default_mgr_risk:.2f}) aşarsa "
+            f"S-02: Rota kesinti riski bu eşiği ({cur_risk_mgr:.2f}) aşarsa "
             "Seviye 2 (Kriz Masası) tetiklenir."
         ),
     )
@@ -514,8 +522,8 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         int(rules["max_overrun_pct"]),
         "rule_max_overrun_pct",
         help=(
-            f"P-01 / P-03: Bütçe aşımı %0–%{int(rules['max_overrun_pct'])} bandında Seviye 1, "
-            "üstünde Seviye 2 (Kriz Masası) tetiklenir."
+            f"P-03 (%0–%{cur_overrun_pct}): Seviye 1 (Yönetici Onayı); "
+            f"P-01 (> %{cur_overrun_pct}): Seviye 2 (Kriz Masası) tetiklenir."
         ),
     )
     rules["total_budget"] = w_number(
@@ -526,7 +534,7 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         "rule_total_budget",
         step=10000,
         help=(
-            f"Acil tedarik bütçe tavanı ({usd(rules['total_budget'])}). Aşım riskinde "
+            f"Acil tedarik bütçe tavanı ({usd(cur_total_budget)}). Aşım riskinde "
             "düşük kritiklikli bileşenlerin kapsama günü kısılır (P-04)."
         ),
     )
