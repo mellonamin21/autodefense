@@ -34,6 +34,7 @@ from ui.decision_views import (
     compute_plan_signature,
     render_decision_support_suite,
 )
+from ui.help_views import render_help_assistant
 from ui.hsd_views import (
     render_alternatives,
     render_bottleneck_alerts,
@@ -883,6 +884,8 @@ audit_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
 audit_log_shared.epoch_idx = audit_epoch_idx
 wf_shared.sync_from_audit_log(active_audit_log_view(audit_log_shared, audit_epoch_idx))
 sla_snaps_shared = wf_shared.check_slas(audit_log=audit_log_shared)
+
+render_help_assistant(state, rules, p, plans, cur_gov)
 
 render_ybs_dashboard(
     p,
