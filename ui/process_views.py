@@ -1,4 +1,4 @@
-"""ui/process_views.py - As-Is → To-Be şeması, canlı yetki matrisi ve KPI tanımları."""
+"""ui/process_views.py - As-Is → To-Be şeması ve canlı yetki matrisi."""
 
 from __future__ import annotations
 
@@ -11,19 +11,11 @@ import streamlit as st
 from engine.governance import LEVEL_LABELS, LEVEL_OWNERS, Level, usd
 from engine.insights import effective_lines, process_gain
 from engine.ybs_rules import YbsRules
+from ui.charts import process_flow_chart
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
-_FILL = {Level.AUTO: "#c8e6c9", Level.MANAGER: "#fff59d", Level.CRISIS: "#ffcdd2"}
-
-
-def _chain_dot(title: str, steps: list[tuple[str, float]], color: str) -> str:
-    nodes, edges = [], []
-    for i, (label, mins) in enumerate(steps):
-        t = f"{mins / 60:.0f} sa" if mins >= 120 else f"{mins:.0f} dk"
-        nodes.append(f'n{i} [label="{label}\\n({t})", shape=box, style="rounded,filled", fillcolor="{color}"];')
-        if i:
-            edges.append(f"n{i - 1} -> n{i};")
-    return f'digraph G {{ rankdir=LR; labelloc=t; label="{title}"; node [fontsize=10]; ' + " ".join(nodes + edges) + " }"
+_FILL = {Level.AUTO: "#e4f4ec", Level.MANAGER: "#fbefd9", Level.CRISIS: "#fbe7e5"}
+_TONE = {Level.AUTO: "ok", Level.MANAGER: "warn", Level.CRISIS: "error"}
 
 
 def render_process_transformation(
@@ -31,7 +23,6 @@ def render_process_transformation(
     rules: dict[str, Any],
     r: YbsRules,
 ) -> None:
-    st.divider()
     st.subheader("YBS: Süreç Dönüşümü (As-Is → To-Be) ve Canlı Yetki Matrisi")
 
     eff = effective_lines(gov, r.auto_limit)
@@ -39,9 +30,15 @@ def render_process_transformation(
     g = process_gain(rules, int(active))
 
     k1, k2, k3 = st.columns(3)
-    k1.metric("As-Is karar süresi (manuel)", f"{g['as_is_total_min'] / 60:.0f} saat")
-    k2.metric(f"To-Be karar süresi ({LEVEL_LABELS[active]})", f"{g['to_be_total_min']:.0f} dk")
-    k3.metric("Süre kazancı", f"%{g['gain_pct']:.1f}", f"≈ {g['speedup']:.0f}x hızlı", delta_color="off")
+    with k1:
+        with st.container(border=True):
+            st.metric("As-Is karar süresi (manuel)", f"{g['as_is_total_min'] / 60:.0f} saat")
+    with k2:
+        with st.container(border=True):
+            st.metric(f"To-Be karar süresi ({LEVEL_LABELS[active]})", f"{g['to_be_total_min']:.0f} dk")
+    with k3:
+        with st.container(border=True):
+            st.metric("Süre kazancı", f"%{g['gain_pct']:.1f}", f"≈ {g['speedup']:.0f}x hızlı", delta_color="off")
     st.caption(
         "Süreler `rules/rules.json › process_times_min` altındaki **varsayımlardır** (saha ölçümüyle güncellenmelidir). "
         "To-Be süresi = sistem adımları + aktif yetki seviyesinin SLA'sı."
@@ -49,13 +46,23 @@ def render_process_transformation(
 
     tab_asis, tab_tobe = st.tabs(["As-Is (manuel süreç)", "To-Be (otonom + HITL süreç)"])
     with tab_asis:
-        st.graphviz_chart(_chain_dot("Mevcut durum: talep → teklif → çoklu imza → sevkiyat", list(g["as_is"].items()), "#ffcdd2"))
+        fig_asis = process_flow_chart(
+            "Mevcut durum: talep → teklif → çoklu imza → sevkiyat",
+            list(g["as_is"].items()),
+            tone="error",
+        )
+        st.plotly_chart(fig_asis, width="stretch", key="process_asis_chart")
         st.markdown(
             "**Darboğazlar:** bekleme süreleri (teklif toplama), onay katmanları (sıralı çoklu imza) ve "
             "bilgi kopuklukları (stok verisi ile tedarikçi kapasite/rota bilgisinin ayrı ayrı tutulması)."
         )
     with tab_tobe:
-        st.graphviz_chart(_chain_dot(f"Hedef durum: aktif yetki = {LEVEL_LABELS[active]}", list(g["to_be"].items()), _FILL[active]))
+        fig_tobe = process_flow_chart(
+            f"Hedef durum: aktif yetki = {LEVEL_LABELS[active]}",
+            list(g["to_be"].items()),
+            tone=_TONE[active],
+        )
+        st.plotly_chart(fig_tobe, width="stretch", key="process_tobe_chart")
         st.markdown(
             f"- 🟢 **Seviye 0:** tutar ≤ {usd(r.auto_limit)} ve rota riski ≤ {r.max_risk_auto:.2f} → sistem emri açar, `AuditLog`'a yazar, "
             f"{r.revert_window_min} dk içinde insan geri alabilir.\n"
@@ -110,7 +117,7 @@ def render_process_transformation(
     def _hl(row: pd.Series) -> list[str]:
         lvl = [Level.AUTO, Level.MANAGER, Level.CRISIS][row.name]
         on = row["Şu an tetiklenen satır"] > 0 or plan_lvl == lvl
-        return [f"background-color: {_FILL[lvl]}; color: #111111; font-weight: 600" if on else "" for _ in row]
+        return [f"background-color: {_FILL[lvl]}; color: #12213a; font-weight: 600" if on else "" for _ in row]
 
     st.dataframe(matrix.style.apply(_hl, axis=1), width="stretch", hide_index=True)
     plan_total_amount = sum((float(i["amount"]) for i in gov.get("lines", [])), 0.0)

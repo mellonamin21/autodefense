@@ -221,10 +221,10 @@ def test_app_help_assistant_submit_followup_presets_synthetic_and_no_audit_mutat
     assert [m.value for m in at.metric if m.label == "Bütçe içi harcama ($)"] == spend_before
     assert list(at.session_state["ybs_audit_log"].entries) == audit_before
 
-    # Hazır senaryo butonlarını (TEST-1A, TEST-1B, TEST-1C) dene ve güncel eşiği sor
+    # Hazır senaryo seçicisini (TEST-1A, TEST-1B, TEST-1C) dene ve güncel eşiği sor
     for preset_code in ("TEST-1A", "TEST-1B", "TEST-1C"):
-        p_btn = next(b for b in at.sidebar.button if preset_code in b.label)
-        p_btn.click().run()
+        p_opt = next(o for o in at.selectbox(key="scenario_selector").options if preset_code in o)
+        at.selectbox(key="scenario_selector").set_value(p_opt).run()
         assert not at.exception, f"{preset_code} hatası: {at.exception}"
     at.text_input(key="help_query_input").set_value("S-03 nedir?")
     at.button(key="help_submit_btn").click().run()
@@ -280,8 +280,8 @@ def test_ui_dynamic_help_captions_reflect_live_rules_without_hardcoding():
     assert "30 dk" in captions
 
     # TEST-1C sonrası dinamik help ve açıklama metinleri 30.000 $ eşiğini yansıtmalı
-    test1c_btn = next(b for b in at.sidebar.button if "TEST-1C" in b.label)
-    test1c_btn.click().run()
+    test1c_opt = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1C" in o)
+    at.selectbox(key="scenario_selector").set_value(test1c_opt).run()
     assert not at.exception
     captions_1c = " ".join(c.value for c in at.caption)
     assert "30.000 $" in captions_1c

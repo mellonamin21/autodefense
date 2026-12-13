@@ -7,7 +7,6 @@ from collections import defaultdict
 from typing import Any
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 from engine.governance import LEVEL_LABELS, Level, usd
@@ -21,6 +20,7 @@ from engine.insights import (
     stockout_shifts,
     stock_projection,
 )
+from ui.charts import stock_projection_chart, supplier_alternatives_chart
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
 _MODE_TR = {"AIR": "Hava", "ROAD": "Kara", "SEA": "Deniz", "MULTIMODAL": "Çoklu-mod"}
@@ -108,37 +108,7 @@ def render_alternatives(
     ])
     st.dataframe(table, width="stretch", hide_index=True)
 
-    fig = go.Figure()
-    max_cap = max(a["capacity"] for a in alts) or 1
-    for a in alts:
-        color = "#9e9e9e" if not a["eligible"] else None
-        fig.add_trace(go.Scatter(
-            x=[a["lead_time"]], y=[a["eff_cost"]],
-            mode="markers+text",
-            text=[a["supplier"]], textposition="top center",
-            marker={
-                "size": 14 + 46 * a["capacity"] / max_cap,
-                "color": color if color else [a["route_risk"]],
-                "cmin": 0, "cmax": 1, "colorscale": "RdYlGn_r",
-                "line": {"width": 3 if a["supplier"] in chosen else 1, "color": "#1f77b4" if a["supplier"] in chosen else "#555"},
-                "symbol": "x" if not a["eligible"] else "circle",
-            },
-            name=a["supplier"],
-            hovertemplate=(
-                f"{a['supplier']} ({a['mode']})<br>Teslim: {a['lead_time']} gün<br>"
-                f"Etkin maliyet: {a['eff_cost']:,.0f} $<br>Kapasite: {a['capacity']}<br>"
-                f"Rota riski: {a['route_risk']}<extra></extra>"
-            ),
-            showlegend=False,
-        ))
-    if dos != float("inf"):
-        fig.add_vline(x=dos, line_dash="dash", line_color="#d62728",
-                      annotation_text=f"Stok biter ({dos:.1f} g)", annotation_position="top")
-    fig.update_layout(
-        title="Maliyet – Süre – Risk – Kapasite (balon boyutu: kapasite, renk: rota riski, mavi çerçeve: plana dahil)",
-        xaxis_title="Teslim süresi (gün)", yaxis_title="Etkin birim maliyet ($)",
-        height=380, margin={"l": 20, "r": 20, "t": 60, "b": 40},
-    )
+    fig = supplier_alternatives_chart(alts, chosen, dos)
     st.plotly_chart(fig, width="stretch", key=f"alt_chart_{cid}")
 
 
@@ -157,38 +127,9 @@ def render_projection(
         key="proj_component",
     )
     p = stock_projection(state, plan, cid, include_transit=include_transit)
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=p["days"], y=p["no_action"], name="Müdahalesiz", line={"color": "#d62728", "dash": "dash"}))
-    fig.add_trace(go.Scatter(x=p["days"], y=p["with_plan"], name="Seçilen plan ile", line={"color": "#2ca02c", "width": 3}))
-    fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color="#ff7f0e",
-                  annotation_text=f"Güvenlik stoğu ({p['safety_stock']})", annotation_position="bottom right")
-    fig.add_hline(y=0, line_color="#555")
-    arrivals_by_day: dict[int, list[str]] = defaultdict(list)
-    for day, qty, who in p["arrivals"]:
-        if day <= p["days"][-1]:
-            arrivals_by_day[day].append(f"{who} +{qty}")
-    for day, labels in sorted(arrivals_by_day.items()):
-        fig.add_vline(
-            x=day,
-            line_dash="dot",
-            line_color="#1f77b4",
-            annotation_text=", ".join(labels),
-            annotation_position="top left",
-        )
     comp = comp_map[cid]
     target_days = int(comp["target_coverage_days"])
-    fig.add_vline(
-        x=target_days,
-        line_dash="dash",
-        line_color="#6c757d",
-        annotation_text=f"Plan ufku ({target_days}g)",
-        annotation_position="bottom left",
-    )
-    fig.update_layout(
-        xaxis_title="Gün", yaxis_title="Stok (adet)", height=360,
-        margin={"l": 20, "r": 20, "t": 30, "b": 40},
-        legend={"orientation": "h", "y": 1.12},
-    )
+    fig = stock_projection_chart(p, target_days=target_days)
     st.plotly_chart(fig, width="stretch", key=f"proj_chart_{cid}")
     na, wp = p["first_stockout_no_action"], p["first_stockout_plan"]
     cons = float(comp["daily_consumption"])

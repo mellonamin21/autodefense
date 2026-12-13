@@ -274,10 +274,10 @@ def test_ui_synthetic_normal_durum_high_manager_limit_no_crash():
     at.sidebar.radio(key="dataset_mode").set_value(synth_label).run()
     assert not at.exception
 
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Normal Durum").run()
+    at.selectbox(key="syn_scen_cat").set_value("Normal Durum").run()
     assert not at.exception
 
-    apply_btn = next(b for b in at.sidebar.button if b.label == "Senaryoyu Uygula")
+    apply_btn = next(b for b in at.button if b.label == "Senaryoyu Uygula")
     apply_btn.click().run()
     assert not at.exception, f"Normal Durum uygulaması hata verdi: {at.exception}"
 
