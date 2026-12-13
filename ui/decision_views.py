@@ -38,6 +38,7 @@ from engine.supplier_impact import (
     summarize_supplier_outages,
 )
 from engine.tradeoff import (
+    BudgetScenarioPoint,
     BudgetTradeoffAnalysis,
     StockoutRootCause,
     compute_inaction_analysis,
@@ -222,6 +223,103 @@ def _render_plan_diff(diff: PlanDiff, title: str) -> None:
 
 def _budget_curve_figure(analysis: BudgetTradeoffAnalysis) -> go.Figure:
     return budget_tradeoff_chart(analysis)
+
+
+def _budget_point_rule_codes(pt: BudgetScenarioPoint) -> tuple[str, ...]:
+    """Bütçe adımında tetiklenen plan (ve gerekirse kümülatif/satır) kural kodlarını sırayla döndürür."""
+    codes: list[str] = []
+    for txt in pt.triggered_rules:
+        code = txt.split(":", 1)[0].strip()
+        if code and code not in codes:
+            codes.append(code)
+    if pt.effective_level > pt.plan_level:
+        for v in pt.gov.get("cumulative_violations", []):
+            code = str(v.get("code", "")).strip()
+            if code and code not in codes:
+                codes.append(code)
+        for item in pt.gov.get("lines", []):
+            if item.get("cumulative_level", item.get("level")) == pt.effective_level:
+                for msg in item.get("cumulative_reasons", item.get("reasons", [])):
+                    code = str(msg).split(":", 1)[0].strip()
+                    if code and code != "S-00" and code not in codes:
+                        codes.append(code)
+    return tuple(codes)
+
+
+def _join_tr_clauses(parts: list[str]) -> str:
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        text = parts[0]
+    elif len(parts) == 2:
+        text = f"{parts[0]} ve {parts[1]}"
+    else:
+        text = ", ".join(parts[:-1]) + f" ve {parts[-1]}"
+    return text[0].upper() + text[1:] + "."
+
+
+def _plain_budget_authority_reason(pt: BudgetScenarioPoint, r: YbsRules) -> str:
+    """Tek bir bütçe noktası için teknik kodların yanında sade Türkçe açıklama üretir."""
+    if pt.effective_level == Level.AUTO:
+        return "Bütçe ve yetki sınırları içinde, kritik stok açığı yok; otonom yürütülebilir."
+    codes = set(_budget_point_rule_codes(pt))
+    parts: list[str] = []
+    if "P-05" in codes:
+        parts.append(f"toplam harcama yönetici onay limitini ({usd(r.manager_limit)}) aşıyor")
+    if "P-02" in codes:
+        parts.append("kritik parçalarda stok açığı sürüyor")
+    if "P-01" in codes:
+        if r.total_budget <= 1e-9:
+            parts.append("acil bütçe 0 $ olduğu için bütçe tavanı aşılıyor")
+        else:
+            parts.append(f"ek bütçe %{r.max_overrun_pct:g} aşım sınırını geçiyor")
+    elif "P-03" in codes:
+        parts.append(f"bütçe %{r.max_overrun_pct:g} sınırına kadar aşılıyor")
+    if "P-04" in codes and "P-02" not in codes:
+        parts.append("bütçe nedeniyle kritik stok kapsaması kısıldı")
+    if not parts:
+        parts.append("sipariş tutarı veya rota riski üst onay eşiklerini aşıyor")
+    return _join_tr_clauses(parts)
+
+
+def _budget_all_crisis_plain_summary(tradeoff: BudgetTradeoffAnalysis, r: YbsRules) -> str | None:
+    """Tüm bütçe adımları Seviye 2 ise bunun nedenini tek basit cümleyle özetler."""
+    pts = tradeoff.points
+    if not pts or not all(pt.effective_level == Level.CRISIS for pt in pts):
+        return None
+    code_sets = [set(_budget_point_rule_codes(pt)) for pt in pts]
+    all_p05 = all("P-05" in cs for cs in code_sets)
+    any_p02 = any("P-02" in cs for cs in code_sets)
+    any_p01 = any("P-01" in cs for cs in code_sets)
+
+    if all_p05:
+        extras: list[str] = []
+        if any_p02:
+            extras.append("düşük bütçede kritik stok açığı")
+        if any_p01:
+            if r.total_budget <= 1e-9:
+                extras.append("acil bütçe tavanının 0 $ olması")
+            else:
+                extras.append(f"yüksek bütçede %{r.max_overrun_pct:g} üstü ek bütçe aşımı")
+        extra_txt = f"; ayrıca {' ve '.join(extras)} da Kriz Masası gerektiriyor" if extras else ""
+        return (
+            f"Tüm bütçe senaryolarında Kriz Masası'nın açılması bir hata değil: "
+            f"plan maliyeti her adımda yönetici onay limitini ({usd(r.manager_limit)}) aşıyor{extra_txt}."
+        )
+
+    causes: list[str] = []
+    if any("P-05" in cs for cs in code_sets):
+        causes.append(f"plan maliyetinin yönetici limitini ({usd(r.manager_limit)}) aşması")
+    if any_p02:
+        causes.append("kritik parçalarda stok açığının sürmesi")
+    if any_p01:
+        causes.append(f"ek bütçenin %{r.max_overrun_pct:g} aşım sınırını geçmesi")
+    if not causes:
+        causes.append("sipariş tutarı veya rota riskinin Kriz Masası eşiğini aşması")
+    return (
+        "Tüm bütçe senaryolarında Kriz Masası'nın açılması bir hata değil: "
+        f"{' ve '.join(causes)} nedeniyle üst onay gerekiyor."
+    )
 
 
 def render_decision_support_suite(
@@ -618,6 +716,9 @@ def render_decision_support_suite(
                 config=PLOTLY_CONFIG,
                 key=f"ds_budget_tradeoff_chart_{active_disp}",
             )
+            all_crisis_note = _budget_all_crisis_plain_summary(tradeoff, r)
+            if all_crisis_note:
+                st.caption(all_crisis_note)
 
             with st.expander("Bütçe adımları karşılaştırma tablosu ve nokta detayı", expanded=False):
                 st.dataframe(
@@ -633,6 +734,8 @@ def render_decision_support_suite(
                                 "Karşılanamayan": p.total_unmet_qty,
                                 "14G Ceza ($)": p.penalty_total,
                                 "Yetki": LEVEL_LABELS[p.effective_level],
+                                "Tetiklenen Kurallar": ", ".join(_budget_point_rule_codes(p)) or "P-00",
+                                "Neden Bu Yetki? (Özet)": _plain_budget_authority_reason(p, r),
                             }
                             for p in tradeoff.points
                         ]
@@ -648,7 +751,11 @@ def render_decision_support_suite(
                     key="ds_budget_pt_sel",
                 )
                 sel_pt = next(p for p in tradeoff.points if p.step_pct == sel_step)
-                st.write(f"**Seçili Bütçe Noktası (+%{sel_pt.step_pct:g}) — Tetiklenen Plan Kuralları:**", " | ".join(sel_pt.triggered_rules) or "P-00")
+                st.write(
+                    f"**Seçili Bütçe Noktası (+%{sel_pt.step_pct:g}) — Basit Özet:** "
+                    f"{_plain_budget_authority_reason(sel_pt, r)}"
+                )
+                st.write(f"**Tetiklenen Plan Kuralları (Teknik):**", " | ".join(sel_pt.triggered_rules) or "P-00")
                 if sel_pt.plan.get("lines"):
                     pt_df = pd.DataFrame(sel_pt.plan["lines"]).rename(
                         columns={

@@ -442,6 +442,14 @@ for (sid, cid), v in st.session_state.get("cap_over", {}).items():
         if s["id"] == sid and cid in s["capabilities"]:
             s["capabilities"][cid]["max_capacity"] = v
 
+scenario_sup_caps = {
+    s["id"]: {
+        cid: {"max_capacity": cap["max_capacity"], "unit_cost": cap["unit_cost"]}
+        for cid, cap in s["capabilities"].items()
+    }
+    for s in state["suppliers"]
+}
+
 for s in state["suppliers"]:
     ed = sup_edits.get(s["id"], {})
     if "lead_time_days" in ed:
@@ -505,7 +513,9 @@ with sb.expander("Seçilen tedarikçi parametreleri", expanded=False):
     sel_sid = st.selectbox(
         "Düzenlenecek tedarikçi",
         sup_ids,
-        format_func=lambda sid: f"{sid} — {sup_map[sid]['name']} ({sup_map[sid]['route_mode']})",
+        format_func=lambda sid: (
+            f"{sid} — {sup_map[sid]['name']} ({sup_map[sid]['route_mode']}, {sup_map[sid]['status']})"
+        ),
         key="selected_edit_sup",
     )
     sel_s = sup_map[sel_sid]
@@ -540,7 +550,6 @@ with sb.expander("Seçilen tedarikçi parametreleri", expanded=False):
         index=0 if sel_s["status"] == "ACTIVE" else 1,
         key=f"edit_sup_status_{sel_sid}",
     )
-    changed_sup = False
     if new_lead != int(sel_s["lead_time_days"]):
         if new_lead == scenario_sup_map[sel_sid]["lead_time_days"]:
             sup_edits.get(sel_sid, {}).pop("lead_time_days", None)
@@ -552,13 +561,17 @@ with sb.expander("Seçilen tedarikçi parametreleri", expanded=False):
             sup_edits.get(sel_sid, {}).pop("cap_mult", None)
         else:
             sup_edits.setdefault(sel_sid, {})["cap_mult"] = new_cap_mult
-        changed_sup = True
+        for cid, cap in sel_s["capabilities"].items():
+            base_cap = scenario_sup_caps[sel_sid][cid]["max_capacity"]
+            cap["max_capacity"] = int(round(base_cap * new_cap_mult / 100))
     if new_cost_mult != int(cur_sup_ed.get("cost_mult", 100)):
         if new_cost_mult == 100:
             sup_edits.get(sel_sid, {}).pop("cost_mult", None)
         else:
             sup_edits.setdefault(sel_sid, {})["cost_mult"] = new_cost_mult
-        changed_sup = True
+        for cid, cap in sel_s["capabilities"].items():
+            base_cost = scenario_sup_caps[sel_sid][cid]["unit_cost"]
+            cap["unit_cost"] = round(base_cost * new_cost_mult / 100, 2)
     if new_status != sel_s["status"]:
         if new_status == scenario_sup_map[sel_sid]["status"]:
             sup_edits.get(sel_sid, {}).pop("status", None)
@@ -567,8 +580,12 @@ with sb.expander("Seçilen tedarikçi parametreleri", expanded=False):
         sel_s["status"] = new_status
     if sel_sid in sup_edits and not sup_edits[sel_sid]:
         sup_edits.pop(sel_sid, None)
-    if changed_sup:
-        st.rerun()
+    if str(sel_s.get("status", "")).strip().upper() == "DISRUPTED":
+        st.info(
+            f"{sel_sid} şu an kesintili (DISRUPTED) durumda; otomatik planlara dahil edilmez. "
+            "Süre, kapasite veya maliyet değişimlerinin plan grafiklerine yansıması için "
+            "durumu ACTIVE yapın veya aktif bir tedarikçi seçin."
+        )
     if sup_edits:
         st.caption("Düzenlenen tedarikçiler: " + ", ".join(sorted(sup_edits.keys())))
 

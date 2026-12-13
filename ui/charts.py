@@ -233,7 +233,10 @@ def total_loss_comparison_chart(
     if has_override:
         title += " (baz motor planları)"
 
-    rev = f"loss|{sel_norm}|{has_override}|{round(float(total_budget), 2)}|{tuple(round(t, 2) for t in totals)}"
+    rev = (
+        f"loss|{sel_norm}|{has_override}|{round(float(total_budget), 2)}|"
+        f"{tuple((round(s, 2), round(p, 2), round(t, 2)) for s, p, t in zip(spends, penalties, totals))}"
+    )
     apply_theme(
         fig,
         title=title,
@@ -335,7 +338,10 @@ def budget_utilization_chart(
     if has_override:
         title += " (baz motor planları)"
 
-    rev = f"util|{sel_norm}|{has_override}|{round(budget, 2)}|{tuple(round(s, 2) for s in spends)}"
+    rev = (
+        f"util|{sel_norm}|{has_override}|{round(budget, 2)}|"
+        f"{tuple((lbl, round(s, 2)) for lbl, s in zip(labels, spends))}"
+    )
     apply_theme(
         fig,
         title=title,
@@ -406,7 +412,7 @@ def root_cause_chart(
     )
     if plan_label:
         title += f" — {plan_label}"
-    rev = f"rc|{plan_label}|{tuple((rc.component_id, round(float(rc.base_stockout_days), 2), rc.primary_cause) for rc in ordered)}"
+    rev = f"rc|{plan_label}|{tuple((rc.component_id, round(float(rc.base_stockout_days), 2), int(rc.base_unmet_qty), rc.primary_cause) for rc in ordered)}"
     apply_theme(
         fig,
         title=title,
@@ -510,7 +516,10 @@ def stock_projection_chart(
         title = f"{component_id} Stok Projeksiyonu — {plan_label}"
     elif plan_label:
         title = f"Stok Projeksiyonu — {plan_label}"
-    rev = f"proj|{plan_label}|{component_id}|{tuple(proj['with_plan'])}|{tuple(proj['arrivals'])}"
+    rev = (
+        f"proj|{plan_label}|{component_id}|{target_days}|{proj['safety_stock']}|"
+        f"{tuple(proj['no_action'])}|{tuple(proj['with_plan'])}|{tuple(proj['arrivals'])}"
+    )
     return apply_theme(
         fig,
         title=title,
@@ -587,7 +596,19 @@ def supplier_alternatives_chart(
         title = f"{component_id} Alternatif Tedarikçiler — {plan_label}"
     elif plan_label:
         title = f"Alternatif Tedarikçiler — {plan_label}"
-    rev = f"alt|{plan_label}|{component_id}|{sorted(chosen)}|{[(a['supplier'], a['eff_cost']) for a in alts]}"
+    dos_rev = round(float(dos), 2) if math.isfinite(dos) else "inf"
+    alts_rev = tuple(
+        (
+            a["supplier"],
+            a["lead_time"],
+            round(float(a["eff_cost"]), 2),
+            a["capacity"],
+            round(float(a["route_risk"]), 4),
+            bool(a["eligible"]),
+        )
+        for a in alts
+    )
+    rev = f"alt|{plan_label}|{component_id}|{dos_rev}|{sorted(chosen)}|{alts_rev}"
     return apply_theme(
         fig,
         title=title,
@@ -730,7 +751,10 @@ def budget_tradeoff_chart(analysis: BudgetTradeoffAnalysis) -> go.Figure:
     )
     prof_disp = plan_display_name(analysis.profile)
     max_so = max((float(p.critical_stockout_days) for p in pts), default=1.0) or 1.0
-    rev = f"td|{analysis.profile}|{tuple((p.step_pct, p.total_cost, p.critical_stockout_days) for p in pts)}"
+    rev = (
+        f"td|{analysis.profile}|"
+        f"{tuple((p.step_pct, round(p.budget_usd, 2), round(p.total_cost, 2), p.critical_stockout_days, p.total_unmet_qty, int(p.effective_level)) for p in pts)}"
+    )
     apply_theme(
         fig,
         title=f"Bütçe – Kritik Tükenme Ödünleşim Eğrisi — {prof_disp}",
