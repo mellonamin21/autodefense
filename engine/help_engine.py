@@ -18,10 +18,14 @@ from .plans import plan_display_name
 from .tradeoff import run_budget_scenarios
 from .ybs_rules import YbsRules, resolve_ybs_rules
 
-_RULE_CODE_RE = re.compile(r"\b([ps]-\d{2}|r-06)\b")
+_RULE_CODE_RE = re.compile(r"\b([psr]-\d{1,3})\b")
 _COMP_RE = re.compile(r"\b(cmp-\d+)\b")
 _SUP_RE = re.compile(r"\b(sup-\d+)\b")
-_PCT_RE = re.compile(r"(?:%\s*(\d{1,3}(?:[.,]\d+)?)|yuzde\s*(\d{1,3}(?:[.,]\d+)?)|(\d{1,3}(?:[.,]\d+)?)\s*(?:%|yuzde))")
+_PCT_RE = re.compile(
+    r"(?:%\s*(-?\d+(?:[.,]\d+)?)"
+    r"|yuzde\s*(-?\d+(?:[.,]\d+)?)"
+    r"|(-?\d+(?:[.,]\d+)?)\s*(?:%|yuzde))"
+)
 _PROFILE_KEYS = {"en hizli": "En Hızlı", "en ekonomik": "En Ekonomik", "dengeli": "Dengeli (önerilen)"}
 
 _TR_MAP = str.maketrans({"ı": "i", "ö": "o", "ü": "u", "ş": "s", "ç": "c", "ğ": "g"})
@@ -112,7 +116,7 @@ def _codes_in_gov(gov: dict[str, Any]) -> list[str]:
 _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "why_level": ("neden", "seviye", "kriz masasi", "onay", "yetki", "kim onayla", "niye"),
     "budget": ("butce", "para", "artir", "ek butce", "olursa", "ne olur"),
-    "stock": ("stok", "biter", "bitiyor", "tukenme", "tukeni", "kritik", "kac gun"),
+    "stock": ("stok", "biter", "bitiyor", "tuken", "kritik", "kac gun"),
     "supplier": ("tedarikci", "satici", "secildi", "rota", "siparis"),
     "compare": ("karsilastir", "hangi plan", "profil", "en ekonomik", "en hizli", "dengeli", "plan"),
     "next_step": ("ne yapmaliyim", "ne yapayim", "ne yapabilirim", "oner", "cozum", "sorun", "yardim"),
@@ -192,6 +196,11 @@ def _budget_analysis(state, rules, plan_name, pct, *, include_transit: bool = Fa
 
 def _answer_budget(ent, plan, state, rules, gov, r, *, include_transit: bool = False):
     name = ent.profile or plan["name"]
+    if ent.pct is not None and ent.pct < 0:
+        return (
+            f"Negatif bütçe yüzdesi (%{ent.pct:g}) bütçe artış simülasyonunda desteklenmez. "
+            "Bütçeyi azaltarak denemek için kenar çubuğundaki 'Toplam acil bütçe ($)' değerini düşürün."
+        ), {"invalid_pct": ent.pct}
     a = _budget_analysis(state, rules, name, ent.pct, include_transit=include_transit)
     base = a.points[0]
     if ent.pct is None:

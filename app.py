@@ -449,6 +449,12 @@ max_budget_hi = max(2_000_000, int(rules["total_budget"] * 2))
 with sb.expander("Yetki kuralları (YBS)", expanded=True):
     default_mgr_limit = int(rules["manager_limit"])
     default_mgr_risk = float(rules["max_risk_manager"])
+    cur_auto_limit = int(st.session_state.get("rule_auto_limit", rules["auto_limit"]))
+    cur_mgr_limit = int(st.session_state.get("rule_manager_limit", default_mgr_limit))
+    cur_risk_auto = float(st.session_state.get("rule_max_risk_auto", rules["max_risk_auto"]))
+    cur_risk_mgr = float(st.session_state.get("rule_max_risk_manager", default_mgr_risk))
+    cur_overrun_pct = int(st.session_state.get("rule_max_overrun_pct", rules["max_overrun_pct"]))
+    cur_total_budget = int(st.session_state.get("rule_total_budget", rules["total_budget"]))
     rules["auto_limit"] = w_number(
         "Otonom limit ($)",
         0,
@@ -458,6 +464,11 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         step=5000,
         on_change=_sync_auto_le_manager_limit,
         args=(default_mgr_limit,),
+        help=(
+            f"S-00 (≤ {usd(cur_auto_limit)}): otonom sınır. "
+            f"S-03 / S-06 / S-07 / S-08 (> {usd(cur_auto_limit)}): satır veya kümülatif tutar "
+            "bu eşiği aşarsa Yönetici Onayı (Seviye 1) gerekir."
+        ),
     )
     rules["manager_limit"] = w_number(
         "Yönetici limiti ($)",
@@ -468,6 +479,10 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         step=10000,
         on_change=_sync_auto_le_manager_limit,
         args=(default_mgr_limit,),
+        help=(
+            f"S-01 / P-05: Satır veya plan toplamı bu eşiği ({usd(cur_mgr_limit)}) "
+            "aşarsa Kriz Masası (Seviye 2) gerekir."
+        ),
     )
     rules["max_risk_auto"] = w_slider(
         "Otonom risk eşiği",
@@ -478,6 +493,11 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         step=0.01,
         on_change=_sync_auto_le_manager_risk,
         args=(default_mgr_risk,),
+        help=(
+            f"S-00 (≤ {cur_risk_auto:.2f}): otonom risk sınırı. "
+            f"S-04 (> {cur_risk_auto:.2f}): rota kesinti riski bu eşiği aşarsa "
+            "Seviye 1 (Yönetici Onayı) tetiklenir."
+        ),
     )
     rules["max_risk_manager"] = w_slider(
         "Yönetici risk eşiği",
@@ -488,14 +508,35 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         step=0.01,
         on_change=_sync_auto_le_manager_risk,
         args=(default_mgr_risk,),
+        help=(
+            f"S-02: Rota kesinti riski bu eşiği ({cur_risk_mgr:.2f}) aşarsa "
+            "Seviye 2 (Kriz Masası) tetiklenir."
+        ),
     )
     if st.session_state.get("rule_clamp_notice"):
         st.warning(st.session_state["rule_clamp_notice"])
     rules["max_overrun_pct"] = w_slider(
-        "Maks. bütçe aşımı % (Yönetici → Kriz eşiği)", 0, 100, int(rules["max_overrun_pct"]), "rule_max_overrun_pct"
+        "Maks. bütçe aşımı % (Yönetici → Kriz eşiği)",
+        0,
+        100,
+        int(rules["max_overrun_pct"]),
+        "rule_max_overrun_pct",
+        help=(
+            f"P-03 (%0–%{cur_overrun_pct}): Seviye 1 (Yönetici Onayı); "
+            f"P-01 (> %{cur_overrun_pct}): Seviye 2 (Kriz Masası) tetiklenir."
+        ),
     )
     rules["total_budget"] = w_number(
-        "Toplam acil bütçe ($)", 0, max_budget_hi, int(rules["total_budget"]), "rule_total_budget", step=10000
+        "Toplam acil bütçe ($)",
+        0,
+        max_budget_hi,
+        int(rules["total_budget"]),
+        "rule_total_budget",
+        step=10000,
+        help=(
+            f"Acil tedarik bütçe tavanı ({usd(cur_total_budget)}). Aşım riskinde "
+            "düşük kritiklikli bileşenlerin kapsama günü kısılır (P-04)."
+        ),
     )
 
 try:
@@ -509,6 +550,10 @@ baseline = {p["name"]: p for p in build_all_plans(clone(base), dict(base_rules),
 # 3. Darboğaz uyarıları + filtrelenebilir ve aranabilir darboğaz tablosu
 rows = enrich_components(state, rules, base_state=base)
 st.subheader(f"Darboğaz tespiti ve stok tükenme riski ({len(rows)} bileşen)")
+st.caption(
+    f"Stok ömrü (R-06) = mevcut stok / günlük tüketim: "
+    f"≤ {r_obj.critical_dos:g} gün KRİTİK, < {r_obj.warning_dos:g} gün UYARI, ≥ {r_obj.warning_dos:g} gün NORMAL."
+)
 render_bottleneck_alerts(rows)
 f_col1, f_col2, f_col3, f_col4 = st.columns([2, 1.5, 1.5, 1.2])
 q_comp = f_col1.text_input("Bileşen ara (ID / Ad / Kategori)", "", key="filter_comp_q")
@@ -591,14 +636,28 @@ for col, p in zip(cols, plans):
         )
         if p.get("is_recommended") and p.get("recommendation_reason"):
             st.success(p["recommendation_reason"])
-        st.metric("Bütçe içi harcama ($)", f"{p['spend']:,.0f}")
+        st.metric(
+            "Bütçe içi harcama ($)",
+            f"{p['spend']:,.0f}",
+            help=(
+                f"Mal bedeli + tedarikçi başına tek kez sabit nakliye (acil bütçe tavanı: "
+                f"{usd(r_obj.total_budget)}). Etkin maliyet skorlamasında gecikme cezası payı da dikkate alınır."
+            ),
+        )
         st.caption(
             f"14G tam maliyet: **{p['unconstrained_spend']:,.0f} $** · "
             f"Kapsama: **{p['total_coverage_days']}/{p['total_target_days']} gün**"
         )
         st.metric("14G tükenme cezası ($)", f"{p['penalty_total']:,.0f}")
         st.metric("En geç varış (gün)", p["max_arrival"])
-        st.metric("Ağırlıklı rota riski", f"{p['risk']:.2f}")
+        st.metric(
+            "Ağırlıklı rota riski",
+            f"{p['risk']:.2f}",
+            help=(
+                f"Tedarikçi harcama ağırlıklı rota kesinti riski (S-04 otonom eşik: "
+                f"{r_obj.max_risk_auto:.2f}, S-02 kriz eşiği: {r_obj.max_risk_manager:.2f})."
+            ),
+        )
         st.metric("14G karşılanamayan (adet)", p["unmet_total"])
 
 plan_by_name = {pl["name"]: pl for pl in plans}

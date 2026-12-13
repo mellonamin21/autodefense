@@ -30,10 +30,10 @@ Terminalden tüm stres testlerinin hızlı sayısal özetini görmek için:
 
 ## 2. Mimari ve Veri Sözleşmesi
 
-- **Tek Süreçli Mimari:** Arayüz (`app.py`, `ui/hsd_views.py`, `ui/ybs_views.py`, `ui/process_views.py`, `ui/decision_views.py`) ile saf Python karar/yönetişim motoru (`engine/`) kesin olarak ayrılmıştır; `engine/` altında hiçbir UI kütüphanesi import edilmez.
-- **Veri Kaynağı:** [data/senaryo-1-tedarik-verisi.json](data/senaryo-1-tedarik-verisi.json) (5 kritik/orta bileşen, 6 tedarikçi, `DIS-PORT-01` liman kesintisi, `TEST-1A/1B/1C` presetleri).
+- **Tek Süreçli Mimari:** Arayüz (`app.py`, `ui/hsd_views.py`, `ui/ybs_views.py`, `ui/process_views.py`, `ui/decision_views.py`, `ui/crisis_memory_view.py`, `ui/backup_plan_view.py`, `ui/help_views.py`) ile saf Python karar/yönetişim motoru (`engine/`) kesin olarak ayrılmıştır; `engine/` altında hiçbir UI kütüphanesi import edilmez.
+- **Veri Kaynağı:** [data/senaryo-1-tedarik-verisi.json](data/senaryo-1-tedarik-verisi.json) (5 kritik/orta bileşen, 6 tedarikçi, `DIS-PORT-01` liman kesintisi, `TEST-1A/1B/1C` presetleri) ve salt okunur bilgi paneli için [data/kriz-hafizasi-temsili.json](data/kriz-hafizasi-temsili.json).
 - **Tek Kural Kaynağı:** [rules/rules.json](rules/rules.json) — bütçe, risk, stok ömrü, aşım yüzdesi, SLA ve KPI hedeflerinin tamamı buradan okunur; kodda sabit eşik tutulmaz.
-- **Canlı Görselleştirme ve Karar Destek Modülleri:** Darboğaz uyarıları ve stok tükenme riski (`engine/insights.py`, `ui/hsd_views.py`), bileşen bazlı alternatif kıyası ve canlı stok projeksiyonu, As-Is → To-Be süreç dönüşüm şeması ve canlı yetki matrisi (`ui/process_views.py`), kapalı döngü override/fark motoru (`engine/override.py`), kısmi onay/yeniden planlama (`engine/replan.py`), bütçe-tükenme eğrisi ve karşı-olgusal kök neden ayrıştırması (`engine/tradeoff.py`), deterministik SLA/eskalasyon (`engine/workflow.py`) ve karar son saati analizi (`engine/deadline.py`).
+- **Canlı Görselleştirme ve Karar Destek Modülleri:** Darboğaz uyarıları ve stok tükenme riski (`engine/insights.py`, `ui/hsd_views.py`), bileşen bazlı alternatif kıyası ve canlı stok projeksiyonu, aktif plandaki CRITICAL satırlar için salt okunur Hazır B Planı (`engine/backup_plan.py`, `ui/backup_plan_view.py`), temsili kriz hafızası bilgi paneli (`engine/crisis_memory.py`, `ui/crisis_memory_view.py`), istemle çalışan deterministik Karar Yardımcısı (`engine/help_engine.py`, `ui/help_views.py`), tekil tedarikçi kesinti (What-If) etki analizi (`engine/supplier_impact.py`), As-Is → To-Be süreç dönüşüm şeması ve canlı yetki matrisi (`ui/process_views.py`), kapalı döngü override/fark motoru (`engine/override.py`), kısmi onay/yeniden planlama (`engine/replan.py`), bütçe-tükenme eğrisi ve karşı-olgusal kök neden ayrıştırması (`engine/tradeoff.py`), deterministik SLA/eskalasyon (`engine/workflow.py`) ve karar son saati analizi (`engine/deadline.py`).
 
 ### Skorlama ve Tahsis Mantığı (HSD)
 1. **Stok Ömrü (`R-06`):** `stok / günlük tüketim` (`<= 5 gün` KRİTİK, `< 8 gün` UYARI, `>= 8 gün` NORMAL).
@@ -73,4 +73,5 @@ Orijinal yarışma verisine ([data/senaryo-1-tedarik-verisi.json](data/senaryo-1
 - [docs/ybs-surec-ve-yetki-paketi.md](docs/ybs-surec-ve-yetki-paketi.md) — As-Is → To-Be Mermaid akışları, Yetki Matrisi, KPI Kartı ve El Hesabı Doğrulama Tablosu
 - [docs/sunum-ve-demo-akisi.md](docs/sunum-ve-demo-akisi.md) — 9 slaytlık 7 dk sunum iskeleti, 3 dk canlı demo akışı ve jüri Q&A hazırlığı
 - [docs/entegrasyon-notu-hsd.md](docs/entegrasyon-notu-hsd.md) — HSD ↔ YBS entegrasyon notları
+- [docs/senaryo-1-uyum-ve-denetim-raporu.md](docs/senaryo-1-uyum-ve-denetim-raporu.md) — Senaryo 1 uyum ve denetim raporu
 - [AGENTS.md](AGENTS.md) — Mimari, kod standartları ve Git/güvenlik kuralları

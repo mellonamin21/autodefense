@@ -240,3 +240,78 @@ def test_app_help_assistant_submit_followup_presets_synthetic_and_no_audit_mutat
     assert not at.exception
     assert at.session_state["help_history"][-1]["intent"] == "stock"
     assert "CMP-106" in at.session_state["help_history"][-1]["text"]
+
+
+def test_negative_and_large_budget_percentages_not_silently_corrupted(ctx):
+    for q in ("bütçeyi -20% azaltırsam", "bütçeyi %-20 artırırsam"):
+        ent = extract_entities(normalize(q))
+        assert ent.pct == -20.0, q
+        a = _ask(q, ctx)
+        assert a.intent == "budget"
+        assert "negatif" in a.text.lower()
+        assert a.evidence.get("invalid_pct") == -20.0
+
+    # 4+ basamaklı yüzde 3 haneye kırpılmamalı
+    ent_big = extract_entities(normalize("bütçeyi %100000 artırırsam"))
+    assert ent_big.pct == 100000.0
+    a_big = _ask("bütçeyi %100000 artırırsam", ctx)
+    assert a_big.intent == "budget" and a_big.evidence["target_step"] == 100000.0
+
+
+def test_tukendi_inflection_and_rule_code_like_invalid_strings(ctx):
+    a_stock = _ask("hangi bileşen tükendi", ctx)
+    assert a_stock.intent == "stock" and "CMP-" in a_stock.text
+
+    for code in ("P-0", "S-100", "R-07", "R-99"):
+        a = _ask(f"{code} nedir", ctx)
+        assert a.intent == "rule", code
+        assert code in a.text and "geçerli bir kural kodu değil" in a.text
+
+
+def test_ui_dynamic_help_captions_reflect_live_rules_without_hardcoding():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
+    assert not at.exception
+
+    captions = " ".join(c.value for c in at.caption)
+    assert "Stok ömrü (R-06)" in captions
+    assert "İnsan-Döngüde (HITL)" in captions
+    assert "30 dk" in captions
+
+    # TEST-1C sonrası dinamik help ve açıklama metinleri 30.000 $ eşiğini yansıtmalı
+    test1c_btn = next(b for b in at.sidebar.button if "TEST-1C" in b.label)
+    test1c_btn.click().run()
+    assert not at.exception
+    captions_1c = " ".join(c.value for c in at.caption)
+    assert "30.000 $" in captions_1c
+
+    w_auto = at.sidebar.number_input(key="rule_auto_limit")
+    assert w_auto.value == 30000
+    assert "30.000 $" in w_auto.help and "50.000 $" not in w_auto.help
+    assert "S-00 (≤ 30.000 $)" in w_auto.help
+    assert "S-00 / S-03" not in w_auto.help
+
+    # Yönetici limiti, risk eşikleri, aşım % ve bütçe değişince tooltip sayıları canlı güncellenmeli
+    at.sidebar.number_input(key="rule_manager_limit").set_value(400000).run()
+    at.sidebar.slider(key="rule_max_risk_manager").set_value(0.65).run()
+    at.sidebar.slider(key="rule_max_risk_auto").set_value(0.20).run()
+    at.sidebar.slider(key="rule_max_overrun_pct").set_value(25).run()
+    at.sidebar.number_input(key="rule_total_budget").set_value(500000).run()
+    assert not at.exception
+
+    w_mgr = at.sidebar.number_input(key="rule_manager_limit")
+    assert w_mgr.value == 400000 and "400.000 $" in w_mgr.help and "250.000 $" not in w_mgr.help
+
+    w_ra = at.sidebar.slider(key="rule_max_risk_auto")
+    assert w_ra.value == 0.20 and "0.20" in w_ra.help and "0.25" not in w_ra.help
+    assert "S-00 (≤ 0.20)" in w_ra.help and "S-00 / S-04" not in w_ra.help
+
+    w_rm = at.sidebar.slider(key="rule_max_risk_manager")
+    assert w_rm.value == 0.65 and "0.65" in w_rm.help and "0.55" not in w_rm.help
+
+    w_ov = at.sidebar.slider(key="rule_max_overrun_pct")
+    assert w_ov.value == 25 and "%25" in w_ov.help and "%15" not in w_ov.help
+
+    w_tb = at.sidebar.number_input(key="rule_total_budget")
+    assert w_tb.value == 500000 and "500.000 $" in w_tb.help and "350.000 $" not in w_tb.help
