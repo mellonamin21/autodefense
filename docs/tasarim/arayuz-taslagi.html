@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>AUTODEFENSE – Kriz Karar Sistemi</title>
+<meta name="claude:search" content="Kriz anında tedarik ve alternatif rota kararı veren AUTODEFENSE paneli. Altı sekme, her sekmede görünen özet şeridi ve plan seçici içerir. Açık, kurumsal bir karar destek konsolu; savunma sanayi lojistik panosuna benzer.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#f3f5f8;--surf:#fff;--ink:#12213a;--mut:#5b6678;--line:#d9dfe7;--acc:#1f5fa8;--acc-s:#e6eefa;--ok:#1b7f4b;--ok-s:#e4f4ec;--wa:#a8620a;--wa-s:#fbefd9;--er:#b42318;--er-s:#fbe7e5;--hd:#14233b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1420;--surf:#161e2d;--ink:#e6ebf3;--mut:#93a0b5;--line:#27324a;--acc:#6aa5ec;--acc-s:#1b2b45;--ok:#4cc58a;--ok-s:#12281f;--wa:#e0a24a;--wa-s:#2e2412;--er:#f0867c;--er-s:#33191a;--hd:#0a0f19;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1420;--surf:#161e2d;--ink:#e6ebf3;--mut:#93a0b5;--line:#27324a;--acc:#6aa5ec;--acc-s:#1b2b45;--ok:#4cc58a;--ok-s:#12281f;--wa:#e0a24a;--wa-s:#2e2412;--er:#f0867c;--er-s:#33191a;--hd:#0a0f19;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Sans",system-ui,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+.top{background:var(--hd);color:#fff;padding:10px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.top h1{font-size:16px;font-weight:600;margin:0;letter-spacing:.02em}.top small{color:#aab6c9;font-size:12px;display:block}
+.top .sp{flex:1}.top label{font-size:12px;color:#aab6c9;display:flex;gap:8px;align-items:center}
+select{font:inherit;font-size:13px;padding:5px 8px;border:1px solid #3a4a66;border-radius:4px;background:#1c2d49;color:#fff}
+.strip{background:var(--surf);border-bottom:1px solid var(--line);display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+.strip div{padding:9px 24px;border-right:1px solid var(--line)}.strip div:last-child{border-right:0}
+.strip span{display:block;font-size:12px;color:var(--mut)}.strip b{font-size:16px;font-weight:600}
+.tabs{display:flex;gap:2px;padding:0 24px;background:var(--surf);border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{font:inherit;font-weight:500;color:var(--mut);background:none;border:0;border-bottom:2px solid transparent;padding:11px 14px;cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--acc);border-color:var(--acc)}
+.tabs button:focus-visible,select:focus-visible,.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{padding:20px 24px 40px;max-width:1240px;margin:0 auto}
+h2{font-size:15px;font-weight:600;margin:0 0 12px}h3{font-size:13px;font-weight:600;margin:0 0 8px}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:6px;padding:16px}
+.g{display:grid;gap:14px}.g3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.g5{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.mut{color:var(--mut)}.big{font-size:22px;font-weight:600}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:600;color:var(--mut);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}td{padding:8px 10px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}.n{text-align:right}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:500;white-space:nowrap}
+.ok{background:var(--ok-s);color:var(--ok)}.wa{background:var(--wa-s);color:var(--wa)}.er{background:var(--er-s);color:var(--er)}.in{background:var(--acc-s);color:var(--acc)}
+.plan{display:flex;flex-direction:column;gap:12px}.plan.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.plan dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0}.plan dt{color:var(--mut)}.plan dd{margin:0;text-align:right;font-weight:500}
+.rec{margin-top:auto;padding:10px 12px;background:var(--acc-s);color:var(--acc);border-radius:4px;font-size:13px;min-height:44px}.rec.no{background:var(--bg);color:var(--mut)}
+.btn{font:inherit;font-weight:500;padding:7px 14px;border-radius:4px;border:1px solid var(--line);background:var(--surf);color:var(--ink);cursor:pointer}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}[data-theme=dark] .btn.p{color:#0e1420}
+input[type=text]{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:4px;background:var(--surf);color:var(--ink);min-width:240px;flex:1}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar{height:8px;background:var(--bg);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.note{font-size:12px;color:var(--mut);margin-top:16px}
+.sec{margin-top:20px}
+svg text{fill:var(--mut);font:12px "IBM Plex Sans",system-ui,sans-serif}
+
+.top .btn{background:#1c2d49;border-color:#3a4a66;color:#fff}
+.wrap{display:flex;align-items:flex-start}.wrap.hide .side{display:none}
+.side{width:300px;flex:none;background:var(--surf);border-right:1px solid var(--line);padding:12px 14px 24px;min-height:calc(100vh - 150px)}
+.wrap main{flex:1;min-width:0;margin:0}
+.side details{border-bottom:1px solid var(--line);padding:8px 0}.side summary{cursor:pointer;font-weight:600;padding:4px 0}
+.f{display:grid;grid-template-columns:1fr 96px;gap:8px;align-items:center;margin:6px 0;font-size:13px}.f span{color:var(--mut)}
+.f input[type=number]{width:100%;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--surf);color:var(--ink);text-align:right}
+.f input[type=checkbox]{justify-self:end;width:18px;height:18px}
+.cb{margin:8px 0 2px;font-weight:600;font-size:13px}
+@media(max-width:900px){.wrap{flex-direction:column}.side{width:100%;min-height:0;border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div><h1>AUTODEFENSE</h1><small>Senaryo 1 (Arka Hat) – Kriz Anında Tedarik ve Rota Karar Sistemi</small></div>
+  <span class="sp"></span>
+  <label>Senaryo <select id="src"></select></label><button class="btn" id="tg" type="button">Parametreler</button>
+  <label>Seçili plan <select id="plan"></select></label>
+</header>
+<section class="strip" id="strip" aria-live="polite"></section>
+<nav class="tabs" role="tablist" id="tabs"></nav>
+<div class="wrap" id="wrap"><aside class="side" id="side" aria-label="Parametreler"></aside><main id="view" role="tabpanel"></main></div>
+
+<script>
+var fmt=function(n){return Math.round(n).toLocaleString('tr-TR')};
+var DEF={budget:350000,dem:1,hor:14,port:true,k1:5,k2:8,wc:.5,wt:.3,wr:.2,air:{c:1.8,l:3,r:.15},sea:{c:1,l:10,r:.2},seaP:{l:14,r:.4},aut:50000,mgr:250000,r1:.25,r2:.55,
+comps:[{id:'B-01',crit:3,stock:400,daily:100,unit:80,pen:20000},{id:'B-02',crit:2,stock:260,daily:40,unit:120,pen:9000},{id:'B-03',crit:2,stock:450,daily:50,unit:150,pen:6000},{id:'B-04',crit:3,stock:250,daily:50,unit:110,pen:18000},{id:'B-05',crit:1,stock:600,daily:50,unit:60,pen:2000}]};
+var PRE=[['TEST-1A Normal durum',{port:false}],['TEST-1B Liman kesintisi',{}],['TEST-1C Talep artışı',{dem:1.5}],['Sentetik: Çoklu kriz',{dem:1.4,seaP:{l:20,r:.45},air:{c:1.8,l:5,r:.15}}],['Sentetik: Yetersiz bütçe',{budget:180000}]];
+var S,P,cur='eko',tab='ov';
+var TABS=[['ov','Genel Bakış'],['pl','Planlar'],['al','Karar ve Tahsis'],['an','Analiz'],['yb','Yönetişim (YBS)'],['ks','Karar Destek']];
+var LV=[['Otonom','ok','Anında'],['Yönetici onayı','wa','30 dk'],['Kriz masası','er','10 dk']];
+var lvTag=function(l){return '<span class="tag '+LV[l][1]+'">Seviye '+l+' – '+LV[l][0]+'</span>'};
+function load(i){S=JSON.parse(JSON.stringify(DEF));var o=PRE[i][1];Object.keys(o).forEach(function(k){if(typeof o[k]==='object')Object.assign(S[k],o[k]);else S[k]=o[k]})}
+function calc(s,w,name){
+ var t=(w.c+w.t+w.r)||1,wc=w.c/t,wt=w.t/t,wr=w.r/t,L=[],spend=0,pen=0,cutPen=0,dep=false,cut=false,dsum=0;
+ s.comps.forEach(function(c){
+  var d=c.daily*s.dem,life=c.stock/d,need=Math.max(0,Math.ceil(d*s.hor-c.stock)),sp=s.port?s.seaP:s.sea;
+  var O=[{n:'Hava',l:s.air.l,r:s.air.r,m:s.air.c},{n:'Deniz',l:sp.l,r:sp.r,m:s.sea.c}];
+  O.forEach(function(o){o.e=c.unit*o.m+(w.eco?0:Math.max(0,o.l-life)*c.pen/Math.max(need,1))});
+  ['e','l','r'].forEach(function(k){var a=O[0][k],b=O[1][k],g=Math.abs(a-b)||1,m=Math.min(a,b);O[0]['n'+k]=(a-m)/g;O[1]['n'+k]=(b-m)/g});
+  O.forEach(function(o){o.s=wc*o.ne+wt*o.nl+wr*o.nr});
+  var o=O[0].s<O[1].s?O[0]:O[1];
+  L.push({c:c,o:o,qty:need,amt:need*c.unit*o.m,life:life,delay:Math.max(0,o.l-life),d:d});
+ });
+ spend=L.reduce(function(a,l){return a+l.amt},0);
+ if(spend>s.budget){cut=true;L.slice().sort(function(a,b){return a.c.crit-b.c.crit||a.c.pen-b.c.pen}).forEach(function(l){var ex=spend-s.budget;if(ex<=0||l.amt<=0)return;var ca=Math.min(l.amt,ex),cq=ca/(l.c.unit*l.o.m);l.amt-=ca;l.qty-=cq;l.cut=true;spend-=ca;cutPen+=cq/l.d*l.c.pen})}
+ L.forEach(function(l){pen+=l.delay*l.c.pen;dsum+=l.delay;if(l.c.crit>=3&&(l.delay>0||l.cut))dep=true});
+ pen+=cutPen;
+ var act=L.filter(function(l){return l.qty>0}),lvl=0,a0=0;
+ L.forEach(function(l){l.lv=(l.amt<=s.aut&&l.o.r<=s.r1)?0:((l.amt<=s.mgr&&l.o.r<=s.r2)?1:2);if(l.lv===0)a0+=l.amt;lvl=Math.max(lvl,l.lv)});
+ if(a0>s.aut)lvl=Math.max(lvl,1);
+ var why='Satır eşikleri belirleyici';
+ if(dep){lvl=2;why='P-02: kritik bileşende önlenemeyen tükenme'}else if(cut){lvl=Math.max(lvl,1);why='P-04: bütçe nedeniyle kapsama kısıldı'}else if(dsum>0){lvl=Math.max(lvl,1);why='Tükenme var, yönetici onayı gerekir'}
+ return {n:name,w:w,lines:L,spend:spend,pen:pen,cutPen:cutPen,a0:a0,arr:Math.max.apply(null,act.map(function(l){return l.o.l}).concat([0])),risk:Math.max.apply(null,act.map(function(l){return l.o.r}).concat([0])),
+  crit:L.filter(function(l){return l.c.crit>=3&&(l.delay>0||l.cut)}).length,lvl:lvl,why:why,slack:Math.min.apply(null,L.map(function(l){return l.life-l.o.l}))};
+}
+function plans3(s){return {eko:calc(s,{eco:1,c:1,t:0,r:0},'En Ekonomik'),den:calc(s,{c:s.wc,t:s.wt,r:s.wr},'Dengeli'),hiz:calc(s,{eco:1,c:0,t:1,r:0},'En Hızlı')}}
+var total=function(k){return P[k].spend+P[k].pen};
+var best=function(){return Object.keys(P).sort(function(a,b){return total(a)-total(b)})[0]};
+function strip(){var p=P[cur];
+ var it=[['Seçili plan',p.n],['Yetki seviyesi',lvTag(p.lvl)],['Harcama',fmt(p.spend)+' $'],['Tükenme cezası ('+S.hor+'G)',fmt(p.pen)+' $'],['En geç varış',p.arr+' gün'],['Kritik bileşen',p.crit]];
+ document.getElementById('strip').innerHTML=it.map(function(i){return '<div><span>'+i[0]+'</span><b>'+i[1]+'</b></div>'}).join('')}
+function overview(){var p=P[cur],kc=S.comps.filter(function(c){return c.crit>=3}).length||1,dev=(p.spend-P.eko.spend)/(P.eko.spend||1)*100,ap=p.a0/(p.spend||1)*100,dr=p.crit/kc*100;
+ var k=[['Kritik stok tükenme oranı','%'+Math.round(dr),'Hedef ≤ %0',dr<=0?'ok':'er'],['Kriz karar süresi','11 dk','Hedef ≤ 15 dk','ok'],['Acil maliyet sapması','%'+Math.round(dev),'Hedef ≤ %18',dev<=18?'ok':'er'],['Otonom öneri kabul oranı','%88','Hedef ≥ %85','ok'],['Otonom sipariş payı','%'+Math.round(ap),'Gösterge','in']];
+ return '<div class="g g5">'+k.map(function(x){return '<div class="card"><div class="mut">'+x[0]+'</div><div class="big">'+x[1]+'</div><span class="tag '+x[3]+'">'+x[2]+'</span></div>'}).join('')+'</div>'+
+ '<div class="g g2 sec"><div class="card"><h2>Stok ömrü</h2><div class="tw"><table><tr><th>Bileşen</th><th>Kritiklik</th><th class="n">Stok ömrü</th><th>Durum</th></tr>'+
+ S.comps.map(function(c){var d=c.stock/(c.daily*S.dem),s=d<=S.k1?['KRİTİK','er']:d<S.k2?['UYARI','wa']:['NORMAL','ok'];return '<tr><td>'+c.id+'</td><td>'+['','Düşük','Orta','Yüksek'][c.crit]+'</td><td class="n">'+d.toFixed(1)+' gün</td><td><span class="tag '+s[1]+'">'+s[0]+'</span></td></tr>'}).join('')+'</table></div></div>'+
+ '<div class="card"><h2>Darboğaz uyarıları</h2>'+(S.port?'<p><span class="tag er">Kritik</span> DIS-PORT-01 liman kesintisi deniz rotasını etkiliyor.</p>':'<p><span class="tag ok">Normal</span> Liman kesintisi yok.</p>')+
+ (p.crit?'<p><span class="tag er">Kritik</span> '+p.crit+' kritik bileşende tükenme riski var.</p>':'')+'<p><span class="tag in">Bilgi</span> Bütçe kullanımı: %'+Math.round(p.spend/S.budget*100)+'.</p></div></div>'}
+function plans(){var b=best();
+ return '<div class="g g3">'+Object.keys(P).map(function(k){var p=P[k];
+ return '<div class="card plan'+(k===cur?' sel':'')+'"><div class="row" style="justify-content:space-between"><h2 style="margin:0">'+p.n+'</h2>'+(k===cur?'<span class="tag in">Seçili</span>':'')+'</div>'+
+ '<dl><dt>Bütçe içi harcama</dt><dd>'+fmt(p.spend)+' $</dd><dt>'+S.hor+'G tükenme cezası</dt><dd>'+fmt(p.pen)+' $</dd><dt>Toplam kayıp</dt><dd>'+fmt(total(k))+' $</dd><dt>En geç varış</dt><dd>'+p.arr+' gün</dd><dt>Rota riski</dt><dd>'+p.risk.toFixed(2)+'</dd><dt>Yetki</dt><dd>'+lvTag(p.lvl)+'</dd></dl>'+
+ '<div class="rec'+(k===b?'':' no')+'">'+(k===b?'Önerilen: en düşük toplam kayıp.':'Daha yüksek toplam kayıp (+'+fmt(total(k)-total(b))+' $).')+'</div>'+
+ '<button class="btn'+(k===cur?'':' p')+'" data-pick="'+k+'" '+(k===cur?'disabled':'')+'>'+(k===cur?'Seçili':'Bu planı seç')+'</button></div>'}).join('')+'</div>'}
+function alloc(){var p=P[cur];
+ return '<div class="card"><h2>Tahsis – '+p.n+'</h2><div class="tw"><table><tr><th>Bileşen</th><th>Rota</th><th class="n">Adet</th><th class="n">Varış</th><th class="n">Tutar</th><th>Satır yetkisi</th></tr>'+
+ p.lines.map(function(l){return '<tr><td>'+l.c.id+(l.cut?' <span class="tag wa">kısıldı</span>':'')+'</td><td>'+l.o.n+'</td><td class="n">'+fmt(l.qty)+'</td><td class="n">'+l.o.l+' gün</td><td class="n">'+fmt(l.amt)+' $</td><td>'+lvTag(l.lv)+'</td></tr>'}).join('')+
+ '</table></div></div><div class="card sec"><h2>Karar</h2><p class="mut">Plan yetkisi: '+lvTag(p.lvl)+' – '+p.why+'. Onay süresi '+LV[p.lvl][2]+'.</p>'+
+ '<div class="row"><input type="text" id="why" placeholder="Manuel değişiklik gerekçesi (zorunlu)" aria-label="Gerekçe"><button class="btn p" id="ok">Onaya gönder</button><button class="btn" id="rv">Değişikliği kaydet</button></div><p class="mut" id="msg" aria-live="polite"></p></div>'}
+function analysis(){var W=640,H=250,L=50,ks=Object.keys(P),mx=Math.max(S.budget,Math.max.apply(null,ks.map(total)))*1.1,h=function(v){return v/mx*(H-50)};
+ var s='<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="Plan başına harcama ve tükenme cezası">';
+ [0,.25,.5,.75,1].forEach(function(f){var v=mx*f,y=H-30-h(v);s+='<line x1="'+L+'" x2="'+W+'" y1="'+y+'" y2="'+y+'" stroke="var(--line)"/><text x="'+(L-6)+'" y="'+(y+4)+'" text-anchor="end">'+Math.round(v/1000)+'k</text>'});
+ ks.forEach(function(k,i){var p=P[k],x=L+40+i*190,a=h(p.spend),b=h(p.pen);
+  s+='<rect x="'+x+'" y="'+(H-30-a)+'" width="90" height="'+a+'" fill="var(--acc)"/><rect x="'+x+'" y="'+(H-30-a-b)+'" width="90" height="'+b+'" fill="var(--er)" opacity=".75"/><text x="'+(x+45)+'" y="'+(H-12)+'" text-anchor="middle">'+p.n+'</text><text x="'+(x+45)+'" y="'+(H-36-a-b)+'" text-anchor="middle" style="fill:var(--ink);font-weight:600">'+fmt(total(k))+' $</text>'});
+ var yb=H-30-h(S.budget);s+='<line x1="'+L+'" x2="'+W+'" y1="'+yb+'" y2="'+yb+'" stroke="var(--wa)" stroke-dasharray="5 4"/><text x="'+W+'" y="'+(yb-4)+'" text-anchor="end" style="fill:var(--wa)">Bütçe tavanı</text></svg>';
+ return '<div class="g g2"><div class="card"><h2>Toplam kayıp karşılaştırması</h2>'+s+'<div class="row mut"><span class="tag in">Harcama</span><span class="tag er">Tükenme cezası</span></div></div>'+
+ '<div class="card"><h2>Bütçe kullanımı</h2>'+ks.map(function(k){var p=P[k],r=p.spend/S.budget;return '<p style="margin:0 0 4px">'+p.n+' <span class="mut">– '+fmt(p.spend)+' / '+fmt(S.budget)+' $</span></p><div class="bar" style="margin-bottom:14px"><i style="width:'+Math.min(100,Math.round(r*100))+'%"></i></div>'}).join('')+'</div></div>'}
+function gov(){var f=fmt,m=[[0,'≤ '+f(S.aut)+' $, risk ≤ '+S.r1+', kritik tükenme yok','Otonom; 30 dk içinde gerekçeli geri alınabilir'],[1,f(S.aut+1)+'–'+f(S.mgr)+' $, risk '+(S.r1+.01).toFixed(2)+'–'+S.r2+', kapsama kısılması','Yönetici onayı, SLA ≤ 30 dk'],[2,'> '+f(S.mgr)+' $, risk > '+S.r2+', önlenemeyen kritik tükenme','Kriz masası, SLA ≤ 10 dk']];
+ var a=[['14:02','Plan seçildi: '+P[cur].n,'Sistem'],['14:05','Plan onaya gönderildi (Seviye '+P[cur].lvl+')','Operatör'],['14:11','Plan onaylandı','Yönetici'],['14:12','Manuel değişiklik: gerekçe kaydedildi','Operatör']];
+ return '<div class="card"><h2>Yetki matrisi</h2><div class="tw"><table><tr><th>Seviye</th><th>Koşul</th><th>Süreç</th></tr>'+m.map(function(r){return '<tr><td>'+lvTag(r[0])+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>'}).join('')+'</table></div></div>'+
+ '<div class="card sec"><h2>Denetim izi</h2><div class="tw"><table><tr><th>Saat</th><th>Olay</th><th>Aktör</th></tr>'+a.map(function(r){return '<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>'}).join('')+'</table></div><p class="mut">Gerekçesiz manuel değişiklik reddedilir.</p></div>'}
+function support(){var p=P[cur],off=calc(Object.assign({},S,{port:false}),p.w,p.n),pt=Math.max(0,p.pen-off.pen),bt=p.cutPen,ot=Math.max(0,p.pen-pt-bt),T=p.pen||1,
+ cs=[['Liman kesintisi',pt],['Bütçe tavanı kısıntısı',bt],['Diğer gecikmeler',ot]],sl=p.slack;
+ return '<div class="g g2"><div class="card"><h2>Karar son saati</h2><div class="big">'+(sl>0?fmt(sl*24)+' saat':'Süre doldu')+'</div><p class="mut">'+(sl>0?'İlk tükenmeden önce kalan süre; bu süre içinde '+p.n+' planı onaylanmalı.':'Seçili planda en az bir bileşen varış öncesi tükeniyor.')+'</p></div>'+
+ '<div class="card"><h2>Kayıp kök nedenleri</h2>'+cs.map(function(c){var r=Math.round(c[1]/T*100);return '<p style="margin:0 0 4px">'+c[0]+' <span class="mut">– %'+r+' ('+fmt(c[1])+' $)</span></p><div class="bar" style="margin-bottom:12px"><i style="width:'+r+'%"></i></div>'}).join('')+'</div></div>'}
+var V={ov:overview,pl:plans,al:alloc,an:analysis,yb:gov,ks:support};
+function render(){
+ document.getElementById('view').innerHTML=V[tab]()+'<p class="note">Tasarım taslağı: sonuçlar soldaki örnek parametrelerden hesaplanır; gerçek motor bağlandığında değerler değişir.</p>';
+ document.querySelectorAll('[data-pick]').forEach(function(b){b.onclick=function(){setPlan(b.dataset.pick)}});
+ var ok=document.getElementById('ok');
+ if(ok){ok.onclick=function(){document.getElementById('msg').textContent='Plan '+LV[P[cur].lvl][0].toLowerCase()+' sürecine gönderildi. SLA: '+LV[P[cur].lvl][2]+'.'};
+  document.getElementById('rv').onclick=function(){var w=document.getElementById('why').value.trim();document.getElementById('msg').textContent=w?'Değişiklik gerekçesiyle kaydedildi.':'Gerekçe girmeden değişiklik kaydedilemez.'}}}
+function drawTabs(){var t=document.getElementById('tabs');t.innerHTML=TABS.map(function(x){return '<button role="tab" data-t="'+x[0]+'" aria-selected="'+(x[0]===tab)+'">'+x[1]+'</button>'}).join('');
+ t.querySelectorAll('button').forEach(function(b){b.onclick=function(){tab=b.dataset.t;drawTabs();render()}})}
+function getP(k){return k.split('.').reduce(function(o,i){return o[i]},S)}
+function setP(k,v){var a=k.split('.'),l=a.pop();a.reduce(function(o,i){return o[i]},S)[l]=v}
+var G=[['Genel',1,[['budget','Bütçe tavanı ($)',1000],['dem','Talep çarpanı',.1],['hor','Plan ufku (gün)',1],['port','Liman kesintisi (DIS-PORT-01)','chk'],['k1','Kritik stok eşiği (gün)',1],['k2','Uyarı stok eşiği (gün)',1]]],
+['Dengeli profil ağırlıkları',0,[['wc','Maliyet',.05],['wt','Süre',.05],['wr','Risk',.05]]],
+['Rota parametreleri',0,[['air.c','Hava maliyet çarpanı',.1],['air.l','Hava süre (gün)',1],['air.r','Hava risk',.01],['sea.c','Deniz maliyet çarpanı',.1],['sea.l','Deniz süre (gün)',1],['sea.r','Deniz risk',.01],['seaP.l','Kesintide deniz süre (gün)',1],['seaP.r','Kesintide deniz risk',.01]]],
+['Yetki eşikleri',0,[['aut','Otonom limit ($)',1000],['mgr','Yönetici limit ($)',1000],['r1','Seviye 0 risk eşiği',.01],['r2','Seviye 1 risk eşiği',.01]]]];
+function fld(k,l,st){return '<label class="f"><span>'+l+'</span>'+(st==='chk'?'<input type="checkbox" data-p="'+k+'"'+(getP(k)?' checked':'')+'>':'<input type="number" step="'+st+'" data-p="'+k+'" value="'+getP(k)+'">')+'</label>'}
+function side(){var h='<div class="row" style="justify-content:space-between"><b>Parametreler</b><button class="btn" id="rs" type="button">Varsayılana dön</button></div>';
+ G.forEach(function(g){h+='<details'+(g[1]?' open':'')+'><summary>'+g[0]+'</summary>'+g[2].map(function(f){return fld(f[0],f[1],f[2])}).join('')+'</details>'});
+ h+='<details><summary>Bileşen parametreleri</summary>'+S.comps.map(function(c,i){var p='comps.'+i+'.';return '<div class="cb">'+c.id+'</div>'+fld(p+'crit','Kritiklik (1–3)',1)+fld(p+'stock','Stok (adet)',10)+fld(p+'daily','Günlük tüketim',5)+fld(p+'unit','Birim maliyet ($)',1)+fld(p+'pen','Günlük ceza ($)',500)}).join('')+'</details>';
+ var e=document.getElementById('side');e.innerHTML=h;document.getElementById('rs').onclick=function(){reset(+document.getElementById('src').value)}}
+function refresh(){P=plans3(S);document.getElementById('plan').value=cur;strip();render()}
+function setPlan(k){cur=k;refresh()}
+function reset(i){document.getElementById('src').value=i;load(i);P=plans3(S);cur=best();side();refresh()}
+document.getElementById('side').addEventListener('input',function(e){var t=e.target,k=t.dataset.p;if(!k)return;var v=t.type==='checkbox'?t.checked:parseFloat(t.value);if(t.type!=='checkbox'&&isNaN(v))return;setP(k,v);refresh()});
+var src=document.getElementById('src');src.innerHTML=PRE.map(function(p,i){return '<option value="'+i+'">'+p[0]+'</option>'}).join('');src.onchange=function(){reset(+src.value)};
+var ps=document.getElementById('plan');ps.innerHTML=[['eko','En Ekonomik'],['den','Dengeli'],['hiz','En Hızlı']].map(function(x){return '<option value="'+x[0]+'">'+x[1]+'</option>'}).join('');ps.onchange=function(){setPlan(ps.value)};
+document.getElementById('tg').onclick=function(){document.getElementById('wrap').classList.toggle('hide')};
+drawTabs();reset(1);
+</script>
+</body>
+</html>
