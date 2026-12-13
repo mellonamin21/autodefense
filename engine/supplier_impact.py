@@ -10,10 +10,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .governance import ConcentrationReport, analyze_concentration, evaluate_plan_governance, usd
+from .governance import ConcentrationReport, evaluate_plan_governance, usd
 from .loader import clone
 from .plans import build_all_plans, plan_display_name
 from .whatif import apply_scenario_changes
+from .ybs_rules import YbsRules, resolve_ybs_rules
 
 _EPS = 1e-9
 _LOSS_EPS = 1e-6
@@ -192,18 +193,20 @@ def _simulate_single_from_baseline(
         sim_state = clone(base_state)
         sim_rules = clone(base_rules)
         changes: dict[str, Any] = {f"{supplier_id}.status": "DISRUPTED"}
-        # Durum A: devre dışı kalan tedarikçinin yoldaki sevkiyatı da iptal edilir
+        # Durum A: devre dışı kalan tedarikçinin yoldaki sevkiyatı da iptal edilir (include_transit açıkken)
         cancelled_list: list[str] = []
-        for cid in existing_in_transit:
-            changes[f"{cid}.in_transit_delayed"] = None
-            cancelled_list.append(cid)
+        if include_transit:
+            for cid in existing_in_transit:
+                changes[f"{cid}.in_transit_delayed"] = None
+                cancelled_list.append(cid)
         cancelled_in_transit = tuple(cancelled_list)
         apply_scenario_changes(sim_state, sim_rules, changes)
 
         after_plans = build_all_plans(sim_state, sim_rules, include_transit=include_transit)
         after_plan = _pick_plan(after_plans, profile_name)
-        after_gov = evaluate_plan_governance(after_plan, sim_state, sim_rules)
-        after_conc = analyze_concentration(after_gov["lines"], sim_state, sim_rules)
+        sim_r = resolve_ybs_rules(sim_rules, sim_state)
+        after_gov = evaluate_plan_governance(after_plan, sim_state, sim_r)
+        after_conc = after_gov["concentration"]
         recommended_after = _recommended_label(after_plans)
 
     remaining_active_map = _remaining_active_suppliers_by_comp(sim_state)
@@ -392,8 +395,9 @@ def simulate_supplier_outage(
     before_plans = build_all_plans(base_state, base_rules, include_transit=include_transit)
     before_plan = _pick_plan(before_plans, profile_name)
     resolved_profile = str(before_plan["name"])
-    before_gov = evaluate_plan_governance(before_plan, base_state, base_rules)
-    before_conc = analyze_concentration(before_gov["lines"], base_state, base_rules)
+    before_r = resolve_ybs_rules(base_rules, base_state)
+    before_gov = evaluate_plan_governance(before_plan, base_state, before_r)
+    before_conc = before_gov["concentration"]
     recommended_before = _recommended_label(before_plans)
 
     return _simulate_single_from_baseline(
@@ -424,8 +428,9 @@ def summarize_supplier_outages(
     before_plans = build_all_plans(base_state, base_rules, include_transit=include_transit)
     before_plan = _pick_plan(before_plans, profile_name)
     resolved_profile = str(before_plan["name"])
-    before_gov = evaluate_plan_governance(before_plan, base_state, base_rules)
-    before_conc = analyze_concentration(before_gov["lines"], base_state, base_rules)
+    before_r = resolve_ybs_rules(base_rules, base_state)
+    before_gov = evaluate_plan_governance(before_plan, base_state, before_r)
+    before_conc = before_gov["concentration"]
     recommended_before = _recommended_label(before_plans)
 
     impacts = tuple(

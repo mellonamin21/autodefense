@@ -25,14 +25,16 @@ def render_summary_strip(
     """Seçili plan, yetki seviyesi, harcama, 14G ceza, en geç varış ve kritik bileşen özetini çizer."""
     lvl = int(gov["plan_level"])
     lvl_badge = tag_html(f"{ICON[lvl]} {gov['plan_label']}", _LEVEL_TONE.get(lvl, "in"))
+    has_orders = bool(plan.get("lines"))
+    arrival_txt = f"{plan.get('max_arrival', 0)} gün" if has_orders else "—"
 
     items: list[tuple[str, str, bool]] = [
         ("Seçili plan", plan_name, False),
         ("Yetki seviyesi", lvl_badge, True),
         ("Harcama", usd(float(plan.get("spend", 0.0))), False),
         ("14G tükenme cezası", usd(float(plan.get("penalty_total", 0.0))), False),
-        ("En geç varış", f"{plan.get('max_arrival', 0)} gün", False),
-        ("Kritik bileşen", str(critical_count), False),
+        ("En geç varış", arrival_txt, False),
+        ("Kritik stok (R-06)", str(critical_count), False),
     ]
     cells = []
     for label, value, is_raw_html in items:

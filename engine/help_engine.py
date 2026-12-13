@@ -179,6 +179,18 @@ def _answer_why_level(plan, state, rules, gov, r):
     eff = gov.get("cumulative_effective_label", gov["effective_label"])
     head = f"'{_display_name(plan)}' planı için plan kapısı: {gov['plan_label']} (sorumlu: {gov['plan_owner']}, SLA {gov['plan_sla_min']} dk). Satır ve kümülatif kurallarla birlikte nihai düzey: {eff}."
     reasons = list(gov["plan_reasons"]) + [v["message"] for v in gov["cumulative_violations"]]
+    line_reasons: list[str] = []
+    for item in gov.get("lines", []):
+        for msg in item.get("reasons", []):
+            if not msg.startswith("S-00:"):
+                entry = f"{item['key']} — {msg}"
+                if entry not in line_reasons:
+                    line_reasons.append(entry)
+    if line_reasons:
+        shown = line_reasons[:8]
+        reasons.extend(shown)
+        if len(line_reasons) > len(shown):
+            reasons.append(f"... ve {len(line_reasons) - len(shown)} ek satır kuralı daha")
     active = set(_codes_in_gov(gov))
     groups = [f"- {name}: {', '.join(c for c in codes if c in active)}" for name, codes in _GROUPS if any(c in active for c in codes)]
     body = "Tetiklenen kurallar:\n" + "\n".join(f"- {m}" for m in reasons)
@@ -195,7 +207,8 @@ def _budget_analysis(state, rules, plan_name, pct, *, include_transit: bool = Fa
 
 
 def _answer_budget(ent, plan, state, rules, gov, r, *, include_transit: bool = False):
-    name = ent.profile or plan["name"]
+    name = ent.profile or plan.get("name", "Dengeli (önerilen)")
+    disp_name = plan_display_name(name)
     if ent.pct is not None and ent.pct < 0:
         return (
             f"Negatif bütçe yüzdesi (%{ent.pct:g}) bütçe artış simülasyonunda desteklenmez. "
@@ -205,10 +218,10 @@ def _answer_budget(ent, plan, state, rules, gov, r, *, include_transit: bool = F
     base = a.points[0]
     if ent.pct is None:
         tgt = next(p for p in a.points if abs(p.step_pct - a.recommended_step_pct) < 1e-9)
-        intro = f"'{name}' profili için bütçe eğrisine göre önerilen nokta %{tgt.step_pct:g}. {a.recommendation_note}"
+        intro = f"'{disp_name}' profili için bütçe eğrisine göre önerilen nokta %{tgt.step_pct:g}. {a.recommendation_note}"
     else:
         tgt = a.points[-1]
-        intro = f"'{name}' profilinde bütçe %{tgt.step_pct:g} artırılırsa:"
+        intro = f"'{disp_name}' profilinde bütçe %{tgt.step_pct:g} artırılırsa:"
     def row(p):
         return (f"bütçe {usd(p.budget_usd)}, harcama {usd(p.total_cost)}, kritik stoksuz gün {p.critical_stockout_days:g}, "
                 f"14G ceza {usd(p.penalty_total)}, plan düzeyi {LEVEL_LABELS[p.plan_level]}, tetiklenen: {', '.join(x.split(':')[0] for x in p.triggered_rules) or '—'}")
@@ -218,7 +231,7 @@ def _answer_budget(ent, plan, state, rules, gov, r, *, include_transit: bool = F
 
 def _answer_stock(ent, plan, state, rules, gov, r):
     rows = {x["Bileşen"]: x for x in analyze_components(state, rules)}
-    pc = {c["id"]: c for c in plan["components"]}
+    pc = {c["id"]: c for c in plan.get("components", [])}
     if ent.components:
         out = []
         for cid in ent.components:
@@ -255,7 +268,7 @@ def _answer_supplier(ent, plan, state, rules, gov, r):
         if not s:
             out.append(f"{sid} bu veri setinde yok.")
             continue
-        ls = [l for l in plan["lines"] if l["supplier"] == sid]
+        ls = [l for l in plan.get("lines", []) if l["supplier"] == sid]
         head = f"{sid} ({s['name']}): durum {s['status']}, teslim {s['lead_time_days']} gün, rota riski {s['route_disruption_risk']:.2f}, güvenilirlik {s['reliability_score']:.2f}."
         if ls:
             head += " Seçili planda: " + "; ".join(f"{l['component']} {l['qty']} adet ({l['mode']}, {l['arrival']}. gün)" for l in ls) + "."
@@ -270,8 +283,9 @@ def _answer_supplier(ent, plan, state, rules, gov, r):
 def _answer_compare(ent, plan, state, rules, gov, r, plans):
     rows = []
     for p in plans:
-        g = _plan_gov(p, state, rules)
-        rows.append(f"- {_display_name(p)}{' (önerilen)' if p.get('is_recommended') else ''}: harcama {usd(p['spend'])}, 14G ceza {usd(p['penalty_total'])}, toplam kayıp {usd(p['total_loss'])}, düzey {g['plan_label']}.")
+        g = evaluate_plan_governance(p, state, r)
+        tot_loss = float(p.get("total_loss", float(p.get("spend", 0.0)) + float(p.get("penalty_total", 0.0))))
+        rows.append(f"- {_display_name(p)}{' (önerilen)' if p.get('is_recommended') else ''}: harcama {usd(p['spend'])}, 14G ceza {usd(p['penalty_total'])}, toplam kayıp {usd(tot_loss)}, düzey {g['plan_label']}.")
     rec = next((p for p in plans if p.get("is_recommended")), None)
     tail = f"\nÖneri gerekçesi: {rec['recommendation_reason']}" if rec else ""
     return "Plan karşılaştırması:\n" + "\n".join(rows) + tail, {"plans": [p["name"] for p in plans]}
@@ -326,7 +340,7 @@ def answer(query: str, *, state: dict[str, Any], rules: dict[str, Any], plan: di
     if intent == "unknown":
         return HelpAnswer("unknown", _FALLBACK, 0.0, {}, ())
     r = resolve_ybs_rules(rules, state)
-    gov = gov or _plan_gov(plan, state, rules)
+    gov = gov or evaluate_plan_governance(plan, state, r)
     plans = plans or [plan]
     if intent == "rule":
         text, ev = _answer_rule(ent, plan, state, rules, gov, r)

@@ -123,8 +123,13 @@ def test_05_economic_caption_is_conditional_not_hardcoded():
     at.text_input(key="syn_scen_q").set_value(target_scen["id"]).run()
     at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
-    misleading = "14 günlük gerçek tükenme cezası ve karşılanamayan adedi daha düşüktür"
-    assert not any(misleading in c.value for c in at.caption), "Ceza yüksekken yanlış sabit açıklama gösterilmemeli"
+    assert not any(
+        "aynı bütçe tavanında daha fazla gün/adet kapsar" in c.value for c in at.caption
+    ), "Ceza yüksekken yanlış açıklama dalı gösterilmemeli"
+    assert any(
+        ("yüksek olsa da" in c.value or "sıralamada gecikme cezasını hariç tuttuğu için" in c.value)
+        for c in at.caption
+    ), "Ceza yüksekken ilgili koşullu açıklama görünmeli"
 
 
 def test_06_search_inputs_handle_regex_characters_safely():

@@ -143,7 +143,8 @@ def rebuild_plan_from_lines(
         sid = str(ln["supplier"])
         s = sup[sid]
         unit_cost = float(ln["unit_cost"])
-        arrival = int(ln.get("arrival", s["lead_time_days"]))
+        raw_arrival = float(ln.get("arrival", s["lead_time_days"]))
+        arrival: int | float = int(raw_arrival) if raw_arrival.is_integer() else raw_arrival
         entry = {
             "component": cid,
             "supplier": sid,
@@ -258,7 +259,7 @@ def rebuild_plan_from_lines(
         ],
         "overrun_pct": budget_overrun_pct(spend, total_budget),
     }
-    plan["authority"] = decide(plan, rules)
+    plan["authority"] = decide(plan, r_obj.to_decide_rules())
     return plan
 
 
@@ -334,7 +335,7 @@ def diff_plans(
                 LineDiff(bl["component"], "KALDIRILDI", bl["supplier"], None, bl["qty"], 0, bl["amount"], 0.0, bl["cumulative_level"], None)
             )
         elif bl is not None and al is not None:
-            if bl["qty"] != al["qty"] or abs(bl["amount"] - al["amount"]) > 0.5 or bl["cumulative_level"] != al["cumulative_level"]:
+            if bl["qty"] != al["qty"] or abs(bl["amount"] - al["amount"]) > _EPS or bl["cumulative_level"] != al["cumulative_level"]:
                 line_changes.append(
                     LineDiff(
                         al["component"],
@@ -354,6 +355,10 @@ def diff_plans(
     eff_a = g_after["cumulative_effective_level"]
     over_b = float(g_before["budget_overrun_pct"])
     over_a = float(g_after["budget_overrun_pct"])
+    if math.isinf(over_a) and math.isinf(over_b):
+        over_delta = 0.0
+    else:
+        over_delta = over_a - over_b
 
     return PlanDiff(
         total_cost_before=round(float(before_plan.get("spend", 0.0)), 2),
@@ -380,9 +385,9 @@ def diff_plans(
         avg_route_risk_before=round(float(before_plan.get("risk", 0.0)), 4),
         avg_route_risk_after=round(float(after_plan.get("risk", 0.0)), 4),
         route_risk_delta=round(float(after_plan.get("risk", 0.0)) - float(before_plan.get("risk", 0.0)), 4),
-        budget_overrun_pct_before=round(over_b, 2),
-        budget_overrun_pct_after=round(over_a, 2),
-        budget_overrun_delta=round(over_a - over_b, 2),
+        budget_overrun_pct_before=round(over_b, 2) if math.isfinite(over_b) else over_b,
+        budget_overrun_pct_after=round(over_a, 2) if math.isfinite(over_a) else over_a,
+        budget_overrun_delta=round(over_delta, 2) if math.isfinite(over_delta) else over_delta,
         plan_level_before=g_before["plan_level"],
         plan_level_after=g_after["plan_level"],
         effective_level_before=eff_b,
@@ -467,7 +472,7 @@ def preview_override(
                 "mode": new_sup["route_mode"],
                 "qty": desired_qty,
                 "unit_cost": float(cap["unit_cost"]),
-                "arrival": int(new_sup["lead_time_days"]),
+                "arrival": int(new_sup["lead_time_days"]) if float(new_sup["lead_time_days"]).is_integer() else float(new_sup["lead_time_days"]),
                 "score": 0.0,
                 "p_cost": 0.0,
                 "p_time": 0.0,
@@ -483,10 +488,24 @@ def preview_override(
         already = sum(int(l["qty"]) for l in new_lines if l["component"] == request.component_id)
         shortfall = max(0, need_target - already)
         if shortfall > 0:
-            used_sups = {
-                l["supplier"] for l in new_lines if l["component"] == request.component_id
-            } | {request.old_supplier_id}
-            avail_sups = [s for s in state["suppliers"] if s["id"] not in used_sups]
+            used_qty_by_sup: dict[str, int] = {}
+            for ln in new_lines:
+                if ln["component"] == request.component_id:
+                    used_qty_by_sup[ln["supplier"]] = used_qty_by_sup.get(ln["supplier"], 0) + int(ln["qty"])
+            avail_sups = []
+            for s in state["suppliers"]:
+                sid = s["id"]
+                if sid == request.old_supplier_id:
+                    continue
+                cap_c = (s.get("capabilities") or {}).get(request.component_id)
+                if not cap_c:
+                    continue
+                rem_cap = max(0, int(cap_c.get("max_capacity", 0)) - used_qty_by_sup.get(sid, 0))
+                if rem_cap <= 0:
+                    continue
+                s_copy = copy.deepcopy(s)
+                s_copy["capabilities"][request.component_id]["max_capacity"] = rem_cap
+                avail_sups.append(s_copy)
             profiles = _resolve_profiles(rules)
             plan_name = snapshot.get("name", "Dengeli (önerilen)")
             prof_w, use_pen = profiles.get(
@@ -495,7 +514,14 @@ def preview_override(
             weights = tuple(snapshot.get("weights", prof_w))
             extra_allocs, _ = allocate_component(comp_obj, shortfall, avail_sups, weights, use_penalty=use_pen)
             for a in extra_allocs:
-                new_lines.append({"component": request.component_id, **a})
+                existing = next(
+                    (ln for ln in new_lines if ln["component"] == request.component_id and ln["supplier"] == a["supplier"]),
+                    None,
+                )
+                if existing is not None:
+                    existing["qty"] = int(existing["qty"]) + int(a["qty"])
+                else:
+                    new_lines.append({"component": request.component_id, **a})
 
     after_plan = rebuild_plan_from_lines(
         new_lines,
@@ -566,7 +592,18 @@ def commit_override(
     backup_entries_len = len(audit_log.entries)
 
     try:
-        d = preview.diff
+        cur_before_gov = evaluate_plan_governance(preview.before_snapshot, state, r)
+        candidate_plan = copy.deepcopy(preview.after_plan)
+        candidate_plan["authority"] = decide(candidate_plan, r.to_decide_rules())
+        updated_gov = evaluate_plan_governance(candidate_plan, state, r)
+        d = diff_plans(
+            preview.before_snapshot,
+            candidate_plan,
+            state,
+            r,
+            before_gov=cur_before_gov,
+            after_gov=updated_gov,
+        )
         detail = (
             f"{req.component_id}: {req.old_supplier_id} -> {req.new_supplier_id}"
             f"{f' (miktar: {req.new_quantity})' if req.new_quantity is not None else ''} | "
@@ -584,8 +621,7 @@ def commit_override(
             reason=req.reason,
         )
         session.history.append(backup_plan)
-        session.active_plan = copy.deepcopy(preview.after_plan)
-        updated_gov = evaluate_plan_governance(session.active_plan, state, r)
+        session.active_plan = candidate_plan
         updated_kpis = compute_kpis(session.active_plan, state, audit_log, r, gov_result=updated_gov)
     except Exception:
         session.active_plan = backup_plan
@@ -597,9 +633,9 @@ def commit_override(
         request=preview.request,
         before_snapshot=preview.before_snapshot,
         after_plan=session.active_plan,
-        before_gov=preview.before_gov,
+        before_gov=cur_before_gov,
         after_gov=updated_gov,
-        diff=preview.diff,
+        diff=d,
         before_kpis=preview.before_kpis,
         after_kpis=tuple(updated_kpis),
         committed=True,

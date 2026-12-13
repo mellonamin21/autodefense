@@ -14,13 +14,17 @@ from __future__ import annotations
 import copy
 import json
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
-SEED = 42
-SYNTHETIC_NOTICE = "Sentetik veri: test amaçlıdır, gerçek dünya doğruluğunu kanıtlamaz."
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.loader import SYNTHETIC_NOTICE
+
+SEED = 42
 ORIG_DATA_PATH = ROOT / "data" / "senaryo-1-tedarik-verisi.json"
 OUT_DIR = ROOT / "data" / "synthetic"
 OUT_DATASET_PATH = OUT_DIR / "senaryo-1-genisletilmis.json"
@@ -233,9 +237,10 @@ def build_synthetic_dataset(orig: dict[str, Any], seed: int = SEED) -> dict[str,
     disruption["affected_supplier_ids"] = sorted(
         {s["id"] for s in suppliers if s["status"] == "DISRUPTED"}
     )
+    affected_txt = ", ".join(disruption["affected_supplier_ids"])
     disruption["description"] = (
         "Genişletilmiş sentetik kriz: Ana deniz koridorlarında 12 günlük liman kesintisi "
-        "(SUP-01, SUP-05, SUP-07, SUP-08 etkilendi)"
+        f"({affected_txt} etkilendi)"
     )
 
     orig_budget = float(orig["governance_rules"]["total_emergency_budget_usd"])

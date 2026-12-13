@@ -27,9 +27,8 @@ PALETTE: dict[str, str] = {
 FONT_STACK = '"IBM Plex Sans", system-ui, "Segoe UI", Arial, sans-serif'
 
 _CSS = """
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap');
-
 :root {
   --ad-bg: #f3f5f8;
   --ad-surf: #ffffff;
@@ -47,10 +46,14 @@ _CSS = """
   --ad-hd: #14233b;
 }
 
-html, body, [class*="css"], .stApp {
+html, body, .stApp {
   font-family: "IBM Plex Sans", system-ui, "Segoe UI", Arial, sans-serif;
   color: var(--ad-ink);
   font-variant-numeric: tabular-nums;
+}
+
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 .stApp {
@@ -58,9 +61,20 @@ html, body, [class*="css"], .stApp {
 }
 
 .block-container {
-  padding-top: 4.5rem;
-  padding-bottom: 3rem;
-  max-width: 1400px;
+  padding-top: 3.6rem;
+  padding-bottom: 2.4rem;
+  max-width: 1320px;
+}
+
+/* Kompakt kriz özet bandı */
+.st-key-ad_crisis_banner [data-testid="stAlert"] {
+  padding: 0.45rem 0.85rem !important;
+  margin-bottom: 0.35rem !important;
+  border-radius: 6px !important;
+}
+.st-key-ad_crisis_banner [data-testid="stAlert"] p {
+  font-size: 0.82rem !important;
+  line-height: 1.38 !important;
 }
 
 /* Lacivert üst bar */
@@ -135,12 +149,30 @@ html, body, [class*="css"], .stApp {
   background-color: #253b60 !important;
   border-color: #6aa5ec !important;
 }
+.st-key-ad_top button:disabled {
+  background-color: #16253e !important;
+  border-color: #2c3c57 !important;
+  color: #7d8ca3 !important;
+  opacity: 0.72 !important;
+}
 
 /* Sabit üst özet şeridi */
 [data-testid="stLayoutWrapper"]:has(> .st-key-ad_strip),
-[data-testid="stElementContainer"]:has(.st-key-ad_strip){position:sticky;top:3.75rem;z-index:100}
-.st-key-ad_strip [data-testid="stMarkdownContainer"]{margin-bottom:0}
-.st-key-ad_strip{background:#fff;border:1px solid #d9dfe7;border-radius:6px}
+[data-testid="stElementContainer"]:has(.st-key-ad_strip),
+[data-testid="stLayoutWrapper"].st-key-ad_strip {
+  position: sticky;
+  top: 3.75rem;
+  z-index: 100;
+}
+.st-key-ad_strip [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0;
+}
+.st-key-ad_strip {
+  background: var(--ad-surf);
+  border: 1px solid var(--ad-line);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(18, 33, 58, 0.06);
+}
 
 .ad-strip {
   display: grid;
@@ -173,26 +205,94 @@ html, body, [class*="css"], .stApp {
   line-height: 1.25;
 }
 @media (max-width: 960px) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ad_strip),
+  [data-testid="stElementContainer"]:has(.st-key-ad_strip),
+  [data-testid="stLayoutWrapper"].st-key-ad_strip {
+    position: static;
+  }
   .ad-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ad-strip > div {
     border-bottom: 1px solid var(--ad-line);
   }
+  .ad-strip > div:nth-child(2n) {
+    border-right: 0;
+  }
+  .ad-strip > div:nth-last-child(-n+2) {
+    border-bottom: 0;
+  }
 }
 
-/* Kartlar (beyaz, ince çerçeveli, 6px köşe) */
-[data-testid="stVerticalBlockBorderWrapper"] {
-  background-color: var(--ad-surf);
+/* Kartlar (beyaz, ince çerçeveli, hafif derinlik — PDF taslağıyla uyumlu kurumsal görünüm) */
+[data-testid="stVerticalBlockBorderWrapper"],
+[class*="st-key-ad_card"],
+[class*="st-key-ad_plan_"],
+[class*="st-key-ad_kpi_"] {
+  background-color: var(--ad-surf) !important;
   border: 1px solid var(--ad-line) !important;
   border-radius: 6px !important;
+  box-shadow: 0 1px 2px rgba(18, 33, 58, 0.04) !important;
+}
+[class*="st-key-ad_kpi_"] {
+  min-height: 112px;
 }
 
-/* Seçili plan kartı mavi çerçevesi */
+/* Açılır kutular (expander) — temiz beyaz kart akordeonu */
+[data-testid="stExpander"] {
+  background-color: var(--ad-surf) !important;
+  border: 1px solid var(--ad-line) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 1px 2px rgba(18, 33, 58, 0.03);
+}
+[data-testid="stExpander"]:hover {
+  border-color: #b8c4d4 !important;
+}
+[data-testid="stExpander"] summary p {
+  font-weight: 500;
+  font-size: 0.9rem;
+  color: var(--ad-ink);
+}
+
+/* Darboğaz uyarı satırları (PDF taslağı rozet stili) */
+.ad-alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ad-alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--ad-ink);
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #f8f9fc;
+  border: 1px solid #e7ecf2;
+}
+.ad-alert-row .ad-tag {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* Seçili plan kartı mavi çerçevesi ve kompakt 2x3 plan metrikleri */
 [class*="st-key-ad_plan_sel"] {
-  border-color: var(--ad-acc) !important;
+  border: 1px solid var(--ad-acc) !important;
+  border-radius: 6px !important;
   box-shadow: 0 0 0 1px var(--ad-acc) !important;
   background-color: var(--ad-surf) !important;
+}
+[class*="st-key-ad_plan_"] [data-testid="stMetric"] {
+  padding: 1px 0 !important;
+}
+[class*="st-key-ad_plan_"] [data-testid="stMetricLabel"] p {
+  font-size: 0.72rem !important;
+}
+[class*="st-key-ad_plan_"] [data-testid="stMetricValue"] {
+  font-size: 1.05rem !important;
 }
 
 /* Rozetler (pill tags) */
@@ -230,23 +330,38 @@ html, body, [class*="css"], .stApp {
   margin: 6px 0 10px 0;
 }
 
-/* Sekme çubuğu */
+/* Sekme çubuğu (PDF taslağıyla uyumlu alt çizgili temiz kurumsal şerit) */
 .stTabs [data-baseweb="tab-list"] {
   background-color: var(--ad-surf);
   border: 1px solid var(--ad-line);
   border-radius: 6px;
-  padding: 0 10px;
-  gap: 4px;
-  margin-bottom: 12px;
+  padding: 0 14px;
+  gap: 6px;
+  margin-bottom: 14px;
+  box-shadow: 0 1px 2px rgba(18, 33, 58, 0.03);
 }
 .stTabs button[data-baseweb="tab"] {
   font-weight: 500;
+  font-size: 0.9rem;
   color: var(--ad-mut);
-  padding: 10px 14px;
+  padding: 11px 14px;
+  transition: color 0.15s ease;
+}
+.stTabs button[data-baseweb="tab"]:hover {
+  color: var(--ad-ink);
 }
 .stTabs button[data-baseweb="tab"][aria-selected="true"] {
   color: var(--ad-acc);
   font-weight: 600;
+}
+/* İç (alt) sekme çubuklarını ana navigasyondan görsel olarak ayır */
+.stTabs .stTabs [data-baseweb="tab-list"] {
+  background-color: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ad-line);
+  border-radius: 0;
+  padding: 0 2px;
+  margin-bottom: 10px;
 }
 
 /* Metrik ve başlık tipografisi */
@@ -287,8 +402,14 @@ h3 {
 
 
 def inject_css() -> None:
-    """Kurumsal açık tema CSS kurallarını sayfaya enjekte eder."""
-    st.markdown(_CSS, unsafe_allow_html=True)
+    """Kurumsal açık tema CSS kurallarını sayfaya enjekte eder.
+
+    Markdown HTML bloğu boş satırda sona erdiği için <link> ayrı çağrıyla, <style> ise boş satırsız verilir.
+    """
+    link_tag, _, style_part = _CSS.strip().partition("<style>")
+    st.markdown(link_tag.strip(), unsafe_allow_html=True)
+    css_body = "\n".join(ln for ln in ("<style>" + style_part).splitlines() if ln.strip())
+    st.markdown(css_body, unsafe_allow_html=True)
 
 
 def tag_html(text: str, tone: str = "in") -> str:

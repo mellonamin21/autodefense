@@ -23,7 +23,8 @@ HOLD = "BEKLEME"
 _DECISION_ACTIONS = frozenset({AUTO, APPROVE, OVERRIDE, REVERT, REJECT})
 _HUMAN_TERMINAL_ACTIONS = frozenset({APPROVE, OVERRIDE, REJECT})
 _AUTO_TERMINAL_ACTIONS = frozenset({AUTO, APPROVE, OVERRIDE, REJECT})
-_PLAN_GATE_ALIASES = frozenset({"PLAN_KAPISI", "PLAN"})
+PLAN_GATE_TARGET = "PLAN_KAPISI"
+_PLAN_GATE_ALIASES = frozenset({PLAN_GATE_TARGET, "PLAN"})
 
 # Yetki seviyesine göre izinli karar verici roller (Karar 4)
 ALLOWED_ROLES: dict[Level, frozenset[str]] = {
@@ -106,7 +107,7 @@ class AuditLog:
             (
                 e
                 for e in reversed(self.entries[start:])
-                if e.target == clean_target and e.action in (AUTO, APPROVE, OVERRIDE, REVERT)
+                if e.target == clean_target and e.action in _DECISION_ACTIONS
             ),
             None,
         )
@@ -126,12 +127,13 @@ class AuditLog:
             raise ValueError("Aktör alanı boş olamaz.")
         if not clean_target:
             raise ValueError("Hedef alanı boş olamaz.")
+        valid_lvl = Level(int(level))
         entry = AuditEntry(
             ts=self._clock(),
             action=action,
             actor=clean_actor,
             target=clean_target,
-            level=int(level),
+            level=int(valid_lvl),
             detail=detail.strip(),
             reason=reason.strip(),
         )
@@ -221,19 +223,15 @@ class AuditLog:
         clean_actor = self._validate_role(actor, Level.MANAGER)
 
         clean_target = target.strip()
-        start = self._effective_epoch_idx(epoch_idx)
-        last_event = next(
-            (
-                e
-                for e in reversed(self.entries[start:])
-                if e.target == clean_target and e.action in (AUTO, REVERT)
-            ),
-            None,
-        )
+        last_event = self._last_decision_event(clean_target, epoch_idx=epoch_idx)
         if last_event is None:
             raise ValueError(f"{clean_target} için otonom sipariş kaydı yok.")
         if last_event.action == REVERT:
             raise ValueError(f"{clean_target} için otonom sipariş zaten geri alındı.")
+        if last_event.action != AUTO:
+            raise ValueError(
+                f"{clean_target} için son karar {last_event.action} olduğundan otonom geri alma uygulanamaz."
+            )
 
         elapsed = self._clock() - last_event.ts
         if elapsed < timedelta(0):
@@ -288,17 +286,23 @@ class AuditLog:
         """SLA süre ihlalini denetim izine yazar."""
         return self._add(SLA_BREACH, "Sistem", target, level, detail)
 
-    def revert_window_status(self, target: str) -> tuple[bool, float, bool, str]:
-        """Otonom siparişin 30 dk geri alma penceresi durumunu döndürür."""
+    def revert_window_status(
+        self, target: str, *, epoch_idx: int | None = None
+    ) -> tuple[bool, float, bool, str]:
+        """Otonom siparişin geri alma penceresi durumunu döndürür."""
         clean_target = target.strip()
-        last_event = next(
-            (e for e in reversed(self.entries) if e.target == clean_target and e.action in (AUTO, REVERT)),
-            None,
-        )
+        last_event = self._last_decision_event(clean_target, epoch_idx=epoch_idx)
         if last_event is None:
             return False, 0.0, False, f"{clean_target} için otonom sipariş kaydı yok."
         if last_event.action == REVERT:
             return False, 0.0, False, f"{clean_target} için otonom sipariş zaten geri alındı."
+        if last_event.action != AUTO:
+            return (
+                False,
+                0.0,
+                False,
+                f"{clean_target} için son karar {last_event.action} olduğundan geri alma uygulanamaz.",
+            )
         elapsed = self._clock() - last_event.ts
         if elapsed < timedelta(0):
             return False, 0.0, False, "Saat geri gittiği için geri alma doğrulanamadı."
@@ -307,22 +311,30 @@ class AuditLog:
             return False, 0.0, True, "Geri alma penceresi doldu."
         return True, round(rem, 2), False, f"Geri alınabilir ({rem:.1f} dk kaldı)."
 
-    def latest_decision_by_target(self) -> dict[str, AuditEntry]:
-        """Her hedef için son etkili kararı (mükerrer aynı kayıtları tekilleştirerek) döndürür."""
+    def latest_decision_by_target(self, *, epoch_idx: int | None = None) -> dict[str, AuditEntry]:
+        """Aktif epoch içindeki her hedef için son etkili kararı döndürür."""
+        start = self._effective_epoch_idx(epoch_idx)
         latest: dict[str, AuditEntry] = {}
-        for entry in self.entries:
+        for entry in self.entries[start:]:
             if entry.action not in _DECISION_ACTIONS:
                 continue
             prev = latest.get(entry.target)
-            if prev is not None and prev.action == entry.action:
+            if prev is not None and prev.action == entry.action and entry.action in (AUTO, APPROVE):
                 continue
             latest[entry.target] = entry
         return latest
 
-    def decision_minutes(self) -> float | None:
-        """Son karar zamanı - ilk kesinti tespit zamanı (dakika)."""
-        start = next((e.ts for e in self.entries if e.action == DETECT), None)
-        latest = self.latest_decision_by_target()
+    def _detect_timestamp(self, *, epoch_idx: int | None = None) -> datetime | None:
+        start = self._effective_epoch_idx(epoch_idx)
+        ts = next((e.ts for e in self.entries[start:] if e.action == DETECT), None)
+        if ts is not None:
+            return ts
+        return next((e.ts for e in self.entries if e.action == DETECT), None)
+
+    def decision_minutes(self, *, epoch_idx: int | None = None) -> float | None:
+        """Son karar zamanı - kesinti tespit zamanı (dakika)."""
+        start = self._detect_timestamp(epoch_idx=epoch_idx)
+        latest = self.latest_decision_by_target(epoch_idx=epoch_idx)
         decisions = [e.ts for e in latest.values() if e.action in _AUTO_TERMINAL_ACTIONS]
         if start is None or not decisions:
             return None
@@ -333,15 +345,17 @@ class AuditLog:
         auto_targets: set[str],
         human_targets: set[str],
         require_plan_gate: bool = False,
+        *,
+        epoch_idx: int | None = None,
     ) -> float | None:
         """Tüm zorunlu onaylar tamamlandığında kriz karar süresini (dk) döndürür; eksikse None."""
-        start = next((e.ts for e in self.entries if e.action == DETECT), None)
+        start = self._detect_timestamp(epoch_idx=epoch_idx)
         if start is None:
             return None
         if not auto_targets and not human_targets and not require_plan_gate:
             return None
 
-        latest = self.latest_decision_by_target()
+        latest = self.latest_decision_by_target(epoch_idx=epoch_idx)
         resolved_times: list[datetime] = []
 
         for target in auto_targets:
@@ -370,15 +384,22 @@ class AuditLog:
             return None
         return max(0.0, (max(resolved_times) - start).total_seconds() / 60.0)
 
-    def recommendation_acceptance_pct(self) -> float | None:
+    def recommendation_acceptance_pct(self, *, epoch_idx: int | None = None) -> float | None:
         """Değiştirilmeden kabul edilen tekil öneri / toplam tekil öneri x 100.
 
         Not: Gerçekleşen saha doğruluğu değil, sistem önerisinin insan tarafından
         override/iptal/ret edilmeden kabul edilme oranıdır.
         """
-        latest = self.latest_decision_by_target()
-        if not latest:
+        raw_latest = self.latest_decision_by_target(epoch_idx=epoch_idx)
+        if not raw_latest:
             return None
+        # PLAN ve PLAN_KAPISI takma adlarını tek hedef olarak birleştir
+        latest: dict[str, AuditEntry] = {}
+        for target, entry in raw_latest.items():
+            canonical = PLAN_GATE_TARGET if target in _PLAN_GATE_ALIASES else target
+            prev = latest.get(canonical)
+            if prev is None or entry.ts >= prev.ts:
+                latest[canonical] = entry
         accepted = sum(1 for e in latest.values() if e.action in (AUTO, APPROVE))
         return accepted / len(latest) * 100.0
 

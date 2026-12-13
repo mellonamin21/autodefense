@@ -61,13 +61,13 @@ Yetki iki katmanda (artı kümülatif koruma katmanında) değerlendirilir:
 | `S-00` | Sipariş Satırı | Tutar `<= 50.000 $`, risk `<= 0,25` ve kritik tükenme yok | 0 (Otonom) |
 | `S-03` | Sipariş Satırı | `50.000 $ < tutar <= 250.000 $` | 1 (Yönetici) |
 | `S-04` | Sipariş Satırı | `0,25 < route_disruption_risk <= 0,55` (ör. `SUP-06` = `0,31`) | 1 (Yönetici) |
-| `S-05` | Sipariş Satırı | `CRITICAL` bileşende `stockout_days > 0` | 1 (Yönetici) |
+| `S-05` | Sipariş Satırı | `CRITICAL` bileşende teslimat gecikmesi kaynaklı kapsama içi tükenme (`coverage_stockout_days > 0`) | 1 (Yönetici) |
 | `S-01` | Sipariş Satırı | `tutar > 250.000 $` | 2 (Kriz Masası) |
 | `S-02` | Sipariş Satırı | `route_disruption_risk > 0,55` (ör. kesintili tedarikçi manuel seçimi) | 2 (Kriz Masası) |
 | `S-06` | Kümülatif Satır | Aynı tedarikçide >= 2 satırın kümülatif toplamı (sabit nakliye tek kez) `> 50.000 $` / `> 250.000 $` | 1 / 2 |
 | `S-07` | Kümülatif Satır | Aynı bileşenin bölünmüş sipariş toplamı (`>= 2` satır) `> 50.000 $` / `> 250.000 $` | 1 / 2 |
 | `S-08` | Kümülatif Otonom | Plandaki Seviye 0 otonom satırların toplamı `> auto_limit` (otonom yürütme kilitlenir) | 1 / 2 |
-| `P-00` | Plan Kapısı | Toplam harcama `<= 350.000 $`, kritik tükenme ve kritik kısma yok | 0 (Otonom) |
+| `P-00` | Plan Kapısı | Toplam harcama `<= 350.000 $` ve `<= yönetici limiti (250.000 $)`, kritik tükenme ve kritik kısma yok | 0 (Otonom) |
 | `P-03` | Plan Kapısı | Acil bütçe aşımı `%0 – %15` bandında | 1 (Yönetici) |
 | `P-04` | Plan Kapısı | Bütçe kısıtı nedeniyle `CRITICAL` bileşen kapsama günü düşürüldü | 1 (Yönetici) |
 | `P-01` | Plan Kapısı | Acil bütçe aşımı `> %15` | 2 (Kriz Masası) |

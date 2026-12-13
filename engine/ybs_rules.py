@@ -9,9 +9,11 @@ Tek doğruluk kaynağı ilkesi:
 
 from __future__ import annotations
 
+import copy
+from dataclasses import dataclass, field
+from functools import lru_cache
 import json
 import math
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +43,7 @@ _REQUIRED_KPI_KEYS = (
     "autonomy_accuracy_min_pct",
 )
 
-_GOV_TO_RULE_KEY = {
+GOV_TO_RULE_KEY: dict[str, str] = {
     "total_emergency_budget_usd": "total_budget",
     "auto_approve_budget_limit": "auto_limit",
     "manager_approve_budget_limit": "manager_limit",
@@ -53,6 +55,22 @@ _GOV_TO_RULE_KEY = {
     "override_requires_reason": "override_requires_reason",
     "auto_order_revert_window_minutes": "auto_order_revert_window_minutes",
 }
+_GOV_TO_RULE_KEY = GOV_TO_RULE_KEY
+
+
+@lru_cache(maxsize=16)
+def _read_rules_json_cached(resolved_path: str, mtime_ns: int) -> dict[str, Any]:
+    return json.loads(Path(resolved_path).read_text(encoding="utf-8"))
+
+
+def load_base_rules_dict(rules_path: Path | str = DEFAULT_RULES_PATH) -> dict[str, Any]:
+    """rules.json dosyasını (path, mtime_ns) anahtarıyla önbellekleyip taze kopya döndürür."""
+    path = Path(rules_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"YBS kural dosyası bulunamadı: {path}")
+    resolved = str(path.resolve())
+    mtime_ns = path.stat().st_mtime_ns
+    return copy.deepcopy(_read_rules_json_cached(resolved, mtime_ns))
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,10 +96,27 @@ class YbsRules:
     component_concentration_warning_pct: float = 50.0
     budget_scenario_steps_pct: tuple[float, ...] = (0.0, 5.0, 10.0, 15.0, 20.0, 30.0)
     deadline_safety_buffer_days: float = 0.5
+    profile_use_penalty: dict[str, bool] = field(default_factory=dict)
 
     def sla_for(self, level: int) -> int:
         """Verilen yetki seviyesi (0/1/2) için SLA süresini (dakika) döndürür."""
         return self.sla_minutes[int(level)]
+
+    def to_decide_rules(self) -> dict[str, Any]:
+        """authority.decide() için güncel YBS eşik sözlüğünü üretir."""
+        return {
+            "auto_limit": self.auto_limit,
+            "manager_limit": self.manager_limit,
+            "max_risk_auto": self.max_risk_auto,
+            "max_risk_manager": self.max_risk_manager,
+            "max_overrun_pct": self.max_overrun_pct,
+            "total_budget": self.total_budget,
+            "cumulative_authority": {
+                "enforce_same_supplier": self.enforce_same_supplier_cumulative,
+                "enforce_same_component": self.enforce_same_component_cumulative,
+                "enforce_total_auto_commitment": self.enforce_total_auto_cumulative,
+            },
+        }
 
 
 def _check_keys(data: dict[str, Any], required: tuple[str, ...], source: str) -> None:
@@ -106,10 +141,7 @@ def resolve_ybs_rules(
         return rules
 
     path = Path(rules_path)
-    if not path.is_file():
-        raise FileNotFoundError(f"YBS kural dosyası bulunamadı: {path}")
-
-    merged: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    merged: dict[str, Any] = load_base_rules_dict(path)
 
     if state is not None:
         gov = state.get("governance_rules")
@@ -134,8 +166,8 @@ def resolve_ybs_rules(
     _check_keys(crit_weights, ("CRITICAL", "HIGH", "MEDIUM"), f"{path.name}:criticality_weights")
     crit_weights.setdefault("LOW", 0.5)
     for k, v in crit_weights.items():
-        if v <= 0:
-            raise ValueError(f"Kritiklik ağırlığı pozitif olmalıdır: {k}={v}")
+        if not math.isfinite(v) or v <= 0:
+            raise ValueError(f"Kritiklik ağırlığı sonlu ve pozitif olmalıdır: {k}={v}")
 
     sla_minutes = {int(k): int(v) for k, v in merged["sla_minutes"].items()}
     for lvl in (0, 1, 2):
@@ -145,6 +177,7 @@ def resolve_ybs_rules(
             raise ValueError(f"SLA süresi negatif olamaz: seviye {lvl}")
 
     profiles: dict[str, dict[str, float]] = {}
+    profile_use_penalty: dict[str, bool] = {}
     for name, weights in merged["profiles"].items():
         if not isinstance(weights, dict):
             raise ValueError(f"Profil '{name}' ağırlıkları sözlük olmalıdır.")
@@ -153,13 +186,14 @@ def resolve_ybs_rules(
             if axis not in weights:
                 raise ValueError(f"Profil '{name}' içinde '{axis}' ağırlığı eksik.")
             val = float(weights[axis])
-            if val < 0:
-                raise ValueError(f"Profil '{name}' içinde '{axis}' negatif olamaz.")
+            if not math.isfinite(val) or val < 0:
+                raise ValueError(f"Profil '{name}' içinde '{axis}' sonlu ve negatif olmayan bir sayı olmalıdır.")
             norm[axis] = val
         total_w = sum(norm.values())
         if not math.isclose(total_w, 1.0, abs_tol=1e-6):
             raise ValueError(f"Profil '{name}' ağırlık toplamı 1.0 olmalı (bulunan: {total_w:.4f}).")
         profiles[str(name)] = norm
+        profile_use_penalty[str(name)] = bool(weights.get("use_penalty", str(name) != "En Ekonomik"))
 
     cum_cfg = merged.get("cumulative_authority") or {}
     if not isinstance(cum_cfg, dict):
@@ -168,11 +202,16 @@ def resolve_ybs_rules(
     if not isinstance(raw_steps, list) or not raw_steps:
         raise ValueError("budget_scenario_overrun_steps_pct boş olmayan liste olmalıdır.")
     budget_steps = tuple(float(x) for x in raw_steps)
-    if any(s < 0 for s in budget_steps):
-        raise ValueError("Bütçe senaryo adımları negatif olamaz.")
+    if any(not math.isfinite(s) or s < 0 for s in budget_steps):
+        raise ValueError("Bütçe senaryo adımları sonlu ve negatif olmayan sayılar olmalıdır.")
     if not any(math.isclose(s, 0.0, abs_tol=1e-9) for s in budget_steps):
         budget_steps = (0.0, *budget_steps)
     safety_buffer = float(merged.get("deadline_safety_buffer_days", 0.5))
+
+    kpi_targets = {str(k): float(v) for k, v in merged["kpi_targets"].items()}
+    for k, v in kpi_targets.items():
+        if not math.isfinite(v):
+            raise ValueError(f"kpi_targets.{k} sonlu bir sayı olmalıdır.")
 
     resolved = YbsRules(
         total_budget=float(merged["total_budget"]),
@@ -188,7 +227,7 @@ def resolve_ybs_rules(
         criticality_weights=crit_weights,
         profiles=profiles,
         sla_minutes=sla_minutes,
-        kpi_targets={str(k): float(v) for k, v in merged["kpi_targets"].items()},
+        kpi_targets=kpi_targets,
         enforce_same_supplier_cumulative=bool(cum_cfg.get("enforce_same_supplier", True)),
         enforce_same_component_cumulative=bool(cum_cfg.get("enforce_same_component", True)),
         enforce_total_auto_cumulative=bool(cum_cfg.get("enforce_total_auto_commitment", True)),
@@ -196,7 +235,24 @@ def resolve_ybs_rules(
         component_concentration_warning_pct=float(cum_cfg.get("component_concentration_warning_pct", 50.0)),
         budget_scenario_steps_pct=budget_steps,
         deadline_safety_buffer_days=safety_buffer,
+        profile_use_penalty=profile_use_penalty,
     )
+
+    for fld_name, fld_val in (
+        ("total_budget", resolved.total_budget),
+        ("auto_limit", resolved.auto_limit),
+        ("manager_limit", resolved.manager_limit),
+        ("max_overrun_pct", resolved.max_overrun_pct),
+        ("max_risk_auto", resolved.max_risk_auto),
+        ("max_risk_manager", resolved.max_risk_manager),
+        ("critical_dos", resolved.critical_dos),
+        ("warning_dos", resolved.warning_dos),
+        ("deadline_safety_buffer_days", resolved.deadline_safety_buffer_days),
+        ("supplier_concentration_warning_pct", resolved.supplier_concentration_warning_pct),
+        ("component_concentration_warning_pct", resolved.component_concentration_warning_pct),
+    ):
+        if not math.isfinite(fld_val):
+            raise ValueError(f"{fld_name} sonlu bir sayı olmalıdır.")
 
     if resolved.total_budget < 0:
         raise ValueError("Toplam acil bütçe negatif olamaz.")
@@ -214,5 +270,9 @@ def resolve_ybs_rules(
         raise ValueError("Otonom geri alma penceresi negatif olamaz.")
     if resolved.deadline_safety_buffer_days < 0:
         raise ValueError("Karar son saati güvenlik tamponu negatif olamaz.")
+    if not 0.0 <= resolved.supplier_concentration_warning_pct <= 100.0:
+        raise ValueError("Tedarikçi yoğunlaşma uyarı eşiği 0..100 aralığında olmalıdır.")
+    if not 0.0 <= resolved.component_concentration_warning_pct <= 100.0:
+        raise ValueError("Bileşen yoğunlaşma uyarı eşiği 0..100 aralığında olmalıdır.")
 
     return resolved

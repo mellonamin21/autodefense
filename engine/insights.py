@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
+from .allocate import supplier_risk as _supplier_risk
 from .governance import LEVEL_LABELS, LEVEL_OWNERS, Level, usd
 from .inventory import analyze_components
 
@@ -104,16 +105,13 @@ def bottleneck_alerts(rows: list[dict[str, Any]], limit: int = 5) -> list[str]:
 
 
 # 2. Bileşen bazlı alternatif tedarikçi / rota kıyası
-def _supplier_risk(s: dict[str, Any]) -> float:
-    return 0.5 * s["route_disruption_risk"] + 0.5 * (1 - s["reliability_score"])
-
-
 def component_alternatives(
     state: dict[str, Any],
     component_id: str,
     weights: tuple[float, float, float] = (0.40, 0.30, 0.30),
     use_penalty: bool = True,
     coverage_days: float | None = None,
+    include_transit: bool = False,
 ) -> list[dict[str, Any]]:
     """Tüm tedarikçi/rota seçeneklerini skorlayıp sıralar. DISRUPTED olanlar listelenir ama skor dışıdır."""
     comp = next((c for c in state["components"] if c["id"] == component_id), None)
@@ -122,7 +120,11 @@ def component_alternatives(
     cons = comp["daily_consumption"]
     dos = comp["current_stock"] / cons if cons > 0 else float("inf")
     cov = float(coverage_days if coverage_days is not None else comp["target_coverage_days"])
-    need = max(0, math.ceil(cov * cons - comp["current_stock"]))
+    raw_need = cov * cons - comp["current_stock"]
+    t = comp.get("in_transit_delayed")
+    if include_transit and t and t["revised_eta_days"] <= cov:
+        raw_need -= t["quantity"]
+    need = max(0, math.ceil(raw_need))
     pen = comp["daily_stockout_penalty_usd"]
     wc, wt, wr = weights
 
@@ -133,6 +135,7 @@ def component_alternatives(
             continue
         gap = max(0.0, s["lead_time_days"] - dos) if not math.isinf(dos) else 0.0
         eff = cap["unit_cost"] + (gap * pen / max(need, 1) if use_penalty else 0.0)
+        raw_risk = _supplier_risk(s)
         qty_full = min(need, cap["max_capacity"])
         rows.append({
             "supplier": s["id"],
@@ -144,31 +147,40 @@ def component_alternatives(
             "capacity": cap["max_capacity"],
             "route_risk": s["route_disruption_risk"],
             "reliability": s["reliability_score"],
-            "risk": round(_supplier_risk(s), 3),
+            "risk": round(raw_risk, 3),
             "eff_cost": round(eff, 1),
+            "_raw_risk": raw_risk,
+            "_raw_eff": eff,
             "need": need,
             "covers_need_alone": cap["max_capacity"] >= need,
             "qty_if_chosen": qty_full,
             "cost_if_chosen": qty_full * cap["unit_cost"] + s["fixed_shipping_cost_usd"],
             "arrives_before_stockout": s["lead_time_days"] <= dos + _EPS,
             "stockout_days_gap": round(gap, 1),
-            "eligible": s["status"] != "DISRUPTED",
+            "eligible": str(s.get("status", "")).strip().upper() != "DISRUPTED",
         })
 
     elig = [r for r in rows if r["eligible"]]
     if elig:
-        max_eff = max(r["eff_cost"] for r in elig) or 1.0
+        max_eff = max(r["_raw_eff"] for r in elig) or 1.0
         max_t = max(r["lead_time"] for r in elig) or 1
-        max_r = max(r["risk"] for r in elig) or 1e-9
+        max_r = max(r["_raw_risk"] for r in elig) or 1e-9
         for r in elig:
-            r["p_cost"] = round(wc * r["eff_cost"] / max_eff, 3)
-            r["p_time"] = round(wt * r["lead_time"] / max_t, 3)
-            r["p_risk"] = round(wr * r["risk"] / max_r, 3)
-            r["score"] = round(r["p_cost"] + r["p_time"] + r["p_risk"], 3)
-        elig.sort(key=lambda r: r["score"])
+            pc = wc * r["_raw_eff"] / max_eff
+            pt = wt * r["lead_time"] / max_t
+            pr = wr * r["_raw_risk"] / max_r
+            r["_raw_score"] = pc + pt + pr
+            r["p_cost"] = round(pc, 3)
+            r["p_time"] = round(pt, 3)
+            r["p_risk"] = round(pr, 3)
+            r["score"] = round(r["_raw_score"], 3)
+        elig.sort(key=lambda r: r["_raw_score"])
         for i, r in enumerate(elig, 1):
             r["rank"] = i
     for r in rows:
+        r.pop("_raw_risk", None)
+        r.pop("_raw_eff", None)
+        r.pop("_raw_score", None)
         if not r["eligible"]:
             r["score"], r["rank"] = None, None
             r["p_cost"] = r["p_time"] = r["p_risk"] = None
@@ -187,7 +199,7 @@ def stock_projection(
     comp = next((c for c in state["components"] if c["id"] == component_id), None)
     if comp is None:
         raise KeyError(f"Bileşen bulunamadı: {component_id}")
-    h = int(horizon or comp["target_coverage_days"] + 7)
+    h = int(horizon if horizon is not None else comp["target_coverage_days"] + 7)
     cons, stock = comp["daily_consumption"], comp["current_stock"]
     arrivals = [(int(a["arrival"]), a["qty"], a["supplier"]) for a in plan.get("lines", [])
                 if a["component"] == component_id]
@@ -212,8 +224,8 @@ def stock_projection(
 
 # 4. Yetki: etkin seviye, karar paketleri ve Otonom -> Yönetici geçişleri
 def effective_lines(gov: dict[str, Any], auto_limit: float) -> list[dict[str, Any]]:
-    """Otonom satır toplamı limiti aşıyorsa Otonom satırları Yönetici Onayı'na yükseltir."""
-    locked = not gov["auto_total_allowed"]
+    """S-08 (toplu otonom sınırı) dahil operasyonel etkin yetkiyi ve kümülatif (S-06/S-07) alanlarını döndürür."""
+    locked = not gov.get("auto_total_allowed", True)
     out = []
     for item in gov["lines"]:
         eff = item["level"]
@@ -224,8 +236,17 @@ def effective_lines(gov: dict[str, Any], auto_limit: float) -> list[dict[str, An
                 f"Otonom satır toplamı {usd(gov['auto_lines_total'])} > otonom limit {usd(auto_limit)} "
                 "→ toplu otonom yürütme kilitli, yönetici onayı gerekir"
             ]
-        out.append({**item, "effective_level": eff, "effective_label": LEVEL_LABELS[eff],
-                    "effective_owner": LEVEL_OWNERS[eff], "effective_reasons": reasons})
+        cum_lvl = item.get("cumulative_level", eff)
+        cum_reasons = list(item.get("cumulative_reasons", reasons))
+        out.append({
+            **item,
+            "effective_level": eff,
+            "effective_label": LEVEL_LABELS[eff],
+            "effective_owner": LEVEL_OWNERS[eff],
+            "effective_reasons": reasons,
+            "cumulative_level": cum_lvl,
+            "cumulative_reasons": cum_reasons,
+        })
     return out
 
 

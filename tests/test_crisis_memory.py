@@ -216,8 +216,8 @@ def test_app_original_mode_panel_does_not_alter_plans_or_authority_across_crisis
     state = load_state(ORIGINAL_DATA_PATH)
     rules = load_rules(state)
     expected_plans = build_all_plans(clone(state), dict(rules), False)
-    expected_gov_levels = [
-        int(evaluate_plan_governance(p, state, rules)["plan_level"])
+    expected_gov_labels = [
+        evaluate_plan_governance(p, state, rules)["cumulative_effective_label"]
         for p in expected_plans
     ]
 
@@ -246,15 +246,14 @@ def test_app_original_mode_panel_does_not_alter_plans_or_authority_across_crisis
     # Plan harcaması, 14G cezası ve yetki seviyesi motorla birebir aynı kalmalı
     spend_vals = [m.value for m in at.metric if m.label == "Bütçe içi harcama ($)"]
     penalty_vals = [m.value for m in at.metric if m.label == "14G tükenme cezası ($)"]
-    assert spend_vals == [f"{p['spend']:,.0f}" for p in expected_plans]
-    assert penalty_vals == [f"{p['penalty_total']:,.0f}" for p in expected_plans]
-    assert [int(p["authority"]["level"]) for p in expected_plans] == [
-        int(p["authority"]["level"]) for p in build_all_plans(clone(state), dict(rules), False)
-    ]
-    assert len(expected_gov_levels) == 3
+    assert spend_vals == [f"{p['spend']:,.0f}".replace(",", ".") for p in expected_plans]
+    assert penalty_vals == [f"{p['penalty_total']:,.0f}".replace(",", ".") for p in expected_plans]
+    auth_before = _extract_plan_authority_headers(at)
+    auth_joined = " ".join(auth_before)
+    for lbl in expected_gov_labels:
+        assert lbl in auth_joined
 
     metrics_before = _extract_plan_metrics(at)
-    auth_before = _extract_plan_authority_headers(at)
 
     # Kriz türü değiştirildiğinde plan rakamları ve yetki seviyesi sabit kalmalı
     for ctype in ("Deniz", "Hava koşulu", "Tümü"):

@@ -92,8 +92,8 @@ def test_lead_time_changes_keep_card_and_detail_in_sync(sid: str, delta: int):
     # Kart metrikleri
     card = _plan_card_metrics(at, econ_idx)
     card_arrival = int(card["En geç varış (gün)"])
-    card_penalty = float(card["14G tükenme cezası ($)"].replace(",", ""))
-    card_total_loss = float(card["14G tahmini toplam kayıp ($)"].replace(",", ""))
+    card_penalty = float(card["14G tükenme cezası ($)"].replace(".", "").replace(",", ""))
+    card_total_loss = float(card["14G tahmini toplam kayıp ($)"].replace(".", "").replace(",", ""))
 
     assert card_arrival == int(expected["max_arrival"])
     assert card_penalty == pytest.approx(float(expected["penalty_total"]))

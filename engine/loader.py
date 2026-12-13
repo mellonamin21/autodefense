@@ -3,6 +3,8 @@ import json
 import math
 from pathlib import Path
 
+from .ybs_rules import GOV_TO_RULE_KEY, load_base_rules_dict
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ORIGINAL_DATA_PATH = REPO_ROOT / "data" / "senaryo-1-tedarik-verisi.json"
 SYNTHETIC_DATA_PATH = REPO_ROOT / "data" / "synthetic" / "senaryo-1-genisletilmis.json"
@@ -81,6 +83,10 @@ def validate_state(state: dict) -> dict:
         seen_sup_ids.add(sid)
         if not isinstance(s.get("name"), str) or not s["name"].strip():
             raise ValueError(f"{sid}: 'name' alanı boş olmayan metin olmalıdır.")
+        if "status" in s and s["status"] is not None:
+            st_val = str(s["status"]).strip().upper()
+            if st_val not in {"ACTIVE", "DISRUPTED"}:
+                raise ValueError(f"{sid}.status ACTIVE veya DISRUPTED olmalıdır (bulunan: {s['status']!r}).")
         _require_number(s.get("lead_time_days"), f"{sid}.lead_time_days", allow_zero=False)
         rel = _require_number(s.get("reliability_score"), f"{sid}.reliability_score", allow_zero=True)
         risk = _require_number(s.get("route_disruption_risk"), f"{sid}.route_disruption_risk", allow_zero=True)
@@ -97,6 +103,25 @@ def validate_state(state: dict) -> dict:
                 raise TypeError(f"{sid}.capabilities.{cid} bir sözlük olmalıdır.")
             _require_number(cap.get("unit_cost"), f"{sid}.capabilities.{cid}.unit_cost", allow_zero=False)
             _require_number(cap.get("max_capacity"), f"{sid}.capabilities.{cid}.max_capacity", allow_zero=True)
+
+    gov = state["governance_rules"]
+    for gov_key in (
+        "total_emergency_budget_usd",
+        "auto_approve_budget_limit",
+        "manager_approve_budget_limit",
+        "max_budget_overrun_percent_for_auto",
+        "auto_order_revert_window_minutes",
+    ):
+        if gov_key in gov:
+            _require_number(gov[gov_key], f"governance_rules.{gov_key}", allow_zero=True)
+    for gov_key in ("critical_days_of_supply_threshold", "warning_days_of_supply_threshold"):
+        if gov_key in gov:
+            _require_number(gov[gov_key], f"governance_rules.{gov_key}", allow_zero=False)
+    for gov_key in ("max_acceptable_risk_for_auto", "high_risk_threshold"):
+        if gov_key in gov:
+            rval = _require_number(gov[gov_key], f"governance_rules.{gov_key}", allow_zero=True)
+            if rval > 1.0:
+                raise ValueError(f"governance_rules.{gov_key} 0..1 aralığında olmalıdır (bulunan: {rval}).")
 
     return state
 
@@ -136,25 +161,11 @@ def load_scenarios(path=SYNTHETIC_SCENARIOS_PATH):
 
 def load_rules(state, path=DEFAULT_RULES_PATH):
     """Önce rules/rules.json tabanını yükler, ardından state['governance_rules'] üzerine yazar."""
-    rules = {"max_risk_manager": 0.55}
     p = Path(path)
-    if p.exists():
-        with open(p, encoding="utf-8") as f:
-            rules.update(json.load(f))
+    rules = load_base_rules_dict(p) if p.is_file() else {}
 
     g = state.get("governance_rules", {})
-    mapping = {
-        "auto_approve_budget_limit": "auto_limit",
-        "manager_approve_budget_limit": "manager_limit",
-        "max_acceptable_risk_for_auto": "max_risk_auto",
-        "high_risk_threshold": "max_risk_manager",
-        "max_budget_overrun_percent_for_auto": "max_overrun_pct",
-        "total_emergency_budget_usd": "total_budget",
-        "critical_days_of_supply_threshold": "critical_dos",
-        "warning_days_of_supply_threshold": "warning_dos",
-        "override_requires_reason": "override_requires_reason",
-    }
-    for gov_key, rule_key in mapping.items():
+    for gov_key, rule_key in GOV_TO_RULE_KEY.items():
         if gov_key in g:
             rules[rule_key] = g[gov_key]
     return rules

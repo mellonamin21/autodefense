@@ -8,6 +8,7 @@ from typing import Any
 from .allocate import fit_budget
 from .authority import decide
 from .governance import budget_overrun_pct, usd
+from .ybs_rules import YbsRules
 
 _EPS = 1e-9
 _LOSS_EPS = 1e-6
@@ -102,10 +103,16 @@ def apply_plan_recommendations(plans: list[dict[str, Any]]) -> dict[str, Any] | 
     else:
         others = [p for p in pool if p is not winner]
         if not others:
-            reason = (
-                f"Acil bütçe içinde kalan tek plan; 14G tahmini toplam kayıp "
-                f"{usd(winner['total_loss'])}."
-            )
+            if all_over_budget:
+                reason = (
+                    f"Değerlendirilen tek plan; 14G tahmini toplam kayıp "
+                    f"{usd(winner['total_loss'])}."
+                )
+            else:
+                reason = (
+                    f"Acil bütçe içinde kalan tek plan; 14G tahmini toplam kayıp "
+                    f"{usd(winner['total_loss'])}."
+                )
         else:
             savings = min(p["total_loss"] for p in others) - winner["total_loss"]
             if float(winner.get("penalty_total", 0.0)) <= _LOSS_EPS:
@@ -135,6 +142,14 @@ def apply_plan_recommendations(plans: list[dict[str, Any]]) -> dict[str, Any] | 
 
 
 def _resolve_profiles(rules):
+    if isinstance(rules, YbsRules):
+        resolved = {}
+        for name, cfg in rules.profiles.items():
+            w = (float(cfg["cost"]), float(cfg["time"]), float(cfg["risk"]))
+            default_pen = PROFILES.get(name, (w, name != "En Ekonomik"))[1]
+            use_pen = bool(rules.profile_use_penalty.get(name, default_pen))
+            resolved[name] = (w, use_pen)
+        return resolved or PROFILES
     raw = rules.get("profiles") if isinstance(rules, dict) else None
     if not isinstance(raw, dict) or not raw:
         return PROFILES
@@ -151,12 +166,14 @@ def _resolve_profiles(rules):
 
 
 def build_all_plans(state, rules, include_transit=False):
+    total_budget = rules.total_budget if isinstance(rules, YbsRules) else rules["total_budget"]
+    decide_rules = rules.to_decide_rules() if isinstance(rules, YbsRules) else rules
     plans = []
     for name, (w, use_pen) in _resolve_profiles(rules).items():
-        p = fit_budget(state, w, rules["total_budget"], include_transit, use_pen)
+        p = fit_budget(state, w, total_budget, include_transit, use_pen)
         p["name"], p["weights"] = name, w
-        p["overrun_pct"] = budget_overrun_pct(p["spend"], rules["total_budget"])
-        p["authority"] = decide(p, rules)
+        p["overrun_pct"] = budget_overrun_pct(p["spend"], total_budget)
+        p["authority"] = decide(p, decide_rules)
         plans.append(p)
     apply_plan_recommendations(plans)
     return plans

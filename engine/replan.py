@@ -8,14 +8,13 @@ from enum import Enum
 from typing import Any
 
 from .allocate import allocate_component, compute_needs
-from .audit import APPROVE, AUTO, OVERRIDE, AuditLog
+from .audit import APPROVE, AUTO, OVERRIDE, PLAN_GATE_TARGET, AuditLog
+from .authority import decide
 from .governance import Level, evaluate_plan_governance
 from .kpi import Kpi, compute_kpis
 from .override import PlanDiff, PlanSession, _plan_sig, diff_plans, rebuild_plan_from_lines
 from .plans import _resolve_profiles
 from .ybs_rules import resolve_ybs_rules
-
-PLAN_GATE_TARGET = "PLAN_KAPISI"
 
 
 class LineAction(str, Enum):
@@ -73,6 +72,7 @@ def preview_partial_replan(
 
     kept_lines: list[dict[str, Any]] = []
     excluded_pairs: set[tuple[str, str]] = set(existing_excluded_pairs)
+    newly_rejected_components: set[str] = set()
     approved_keys: list[str] = []
     rejected_keys: list[str] = []
     pending_keys: list[str] = []
@@ -94,6 +94,7 @@ def preview_partial_replan(
             approved_keys.append(key)
         elif dec.action == LineAction.REDDET:
             excluded_pairs.add((ln["component"], ln["supplier"]))
+            newly_rejected_components.add(ln["component"])
             rejected_keys.append(key)
         else:
             kept_lines.append(copy.deepcopy(ln))
@@ -109,24 +110,45 @@ def preview_partial_replan(
     )
     weights = tuple(snapshot.get("weights", prof_w))
 
-    rejected_components = {cid for (cid, _) in excluded_pairs}
     rebuilt_lines = list(kept_lines)
 
     for c in state["components"]:
         cid = c["id"]
-        if cid not in rejected_components:
+        if cid not in newly_rejected_components:
             continue
         existing_qty = sum(int(l["qty"]) for l in rebuilt_lines if l["component"] == cid)
         remaining_need = max(0, needs[cid] - existing_qty)
         if remaining_need <= 0:
             continue
-        used_or_blocked_sups = {
-            l["supplier"] for l in rebuilt_lines if l["component"] == cid
-        } | {sid for (ecid, sid) in excluded_pairs if ecid == cid}
-        avail_sups = [s for s in state["suppliers"] if s["id"] not in used_or_blocked_sups]
+        used_qty_by_sup: dict[str, int] = {}
+        for ln in rebuilt_lines:
+            if ln["component"] == cid:
+                used_qty_by_sup[ln["supplier"]] = used_qty_by_sup.get(ln["supplier"], 0) + int(ln["qty"])
+        blocked_sups = {sid for (ecid, sid) in excluded_pairs if ecid == cid}
+        avail_sups = []
+        for s in state["suppliers"]:
+            sid = s["id"]
+            if sid in blocked_sups:
+                continue
+            cap_c = (s.get("capabilities") or {}).get(cid)
+            if not cap_c:
+                continue
+            rem_cap = max(0, int(cap_c.get("max_capacity", 0)) - used_qty_by_sup.get(sid, 0))
+            if rem_cap <= 0:
+                continue
+            s_copy = copy.deepcopy(s)
+            s_copy["capabilities"][cid]["max_capacity"] = rem_cap
+            avail_sups.append(s_copy)
         extra_allocs, _ = allocate_component(c, remaining_need, avail_sups, weights, use_penalty=use_penalty)
         for a in extra_allocs:
-            rebuilt_lines.append({"component": cid, **a})
+            existing = next(
+                (ln for ln in rebuilt_lines if ln["component"] == cid and ln["supplier"] == a["supplier"]),
+                None,
+            )
+            if existing is not None:
+                existing["qty"] = int(existing["qty"]) + int(a["qty"])
+            else:
+                rebuilt_lines.append({"component": cid, **a})
 
     after_plan = rebuild_plan_from_lines(
         rebuilt_lines,
@@ -147,7 +169,7 @@ def preview_partial_replan(
         item["key"] for item in after_gov["lines"] if item["key"] not in existing_keys
     )
 
-    approved_set = set(approved_keys)
+    approved_set = set(approved_keys) | set(previously_approved_keys)
     approved_warnings: list[str] = []
     required_approvals: list[tuple[str, Level]] = []
     for item in after_gov["lines"]:
@@ -199,6 +221,10 @@ def commit_partial_replan(
     r = resolve_ybs_rules(rules, state)
     before_gov = evaluate_plan_governance(preview.before_snapshot, state, r)
     before_map = {x["key"]: x for x in before_gov["lines"]}
+    candidate_plan = copy.deepcopy(preview.after_plan)
+    candidate_plan["authority"] = decide(candidate_plan, r.to_decide_rules())
+    after_gov = evaluate_plan_governance(candidate_plan, state, r)
+    after_map = {x["key"]: x for x in after_gov["lines"]}
     latest_decisions = audit_log.latest_decision_by_target()
 
     backup_plan = copy.deepcopy(session.active_plan)
@@ -208,7 +234,12 @@ def commit_partial_replan(
     try:
         for dec in preview.decisions:
             item = before_map[dec.line_key]
-            lvl = item["cumulative_level"]
+            after_item = after_map.get(dec.line_key)
+            lvl = (
+                max(item["cumulative_level"], after_item["cumulative_level"])
+                if after_item is not None
+                else item["cumulative_level"]
+            )
             if dec.action == LineAction.ONAYLA:
                 prev_entry = latest_decisions.get(dec.line_key)
                 if prev_entry is not None and prev_entry.action in (AUTO, APPROVE, OVERRIDE):
@@ -223,7 +254,7 @@ def commit_partial_replan(
                 audit_log.reject(
                     dec.line_key,
                     actor,
-                    lvl,
+                    item["cumulative_level"],
                     detail="Satır reddedildi; kalan talep yeniden planlandı",
                     reason=dec.reason,
                 )
@@ -237,8 +268,7 @@ def commit_partial_replan(
                 )
 
         session.history.append(backup_plan)
-        session.active_plan = copy.deepcopy(preview.after_plan)
-        after_gov = evaluate_plan_governance(session.active_plan, state, r)
+        session.active_plan = candidate_plan
         kpis = compute_kpis(session.active_plan, state, audit_log, r, gov_result=after_gov)
     except Exception:
         session.active_plan = backup_plan

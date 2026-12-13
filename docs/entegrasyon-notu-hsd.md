@@ -1,5 +1,7 @@
 # Kişi A (HSD) ↔ Kişi B (YBS) Entegrasyon Notu
 
+> **Durum Notu:** Bu belge `hsd/iskelet` → `main` birleştirme sürecinin tarihsel entegrasyon notudur; 6 sekmeli kurumsal arayüzde YBS bileşenleri `Genel Bakış` (`render_kpi_cards`, `render_stock_life_section`) ve `Yönetişim (YBS)` (`render_process_transformation`, `render_ybs_dashboard`) sekmelerine bütünleştirilmiştir.
+
 Bu not, `feat/ybs-kurallar` dalındaki YBS modüllerinin `hsd/iskelet` (`4f0c31b`) üzerindeki `app.py` ve karar motoruna **çakışmasız ve en hızlı şekilde** nasıl bağlanacağını özetler.
 
 ---
@@ -36,4 +38,4 @@ Bu çağrı ekrana şu 3 eksik YBS bileşenini doğrudan ekler:
 - **Acil Maliyet Sapması ve 14G Tahmini Toplam Kayıp hizalandı:** KPI kartının altında baz maliyetin kesintiye uğrayan deniz yolu fiyatı (`SUP-01`/`SUP-05`) olduğu gösterilir. Varsayılan önerilen **`En Ekonomik`** planında (`339.180 $` harcama + `501.000 $` 14G ceza = **`840.180 $`** 14G tahmini toplam kayıp) ek prim `+109.130 $` karşılığında müdahalesiz `1.578.000 $` stok tükenme cezasının **`1.077.000 $`** kısmı önlenir (`Dengeli` planında `+128.120 $` ek prim ile `591.000 $` ceza / **`987.000 $`** önlenen ceza / **`927.570 $`** 14G tahmini toplam kayıp).
 - **Sağlamlaştırmalar (Tamamlandı):**
   1. `engine/allocate.py` içinde `if s.get("status") == "DISRUPTED": continue` filtresi eklendi (`test_01_disrupted_supplier_excluded_from_allocation` ile doğrulanır).
-  2. `app.py` içinde `resolve_ybs_rules()` + `st.stop()` koruması eklendi (`auto_limit > manager_limit` durumunda plan hesaplaması durdurulur; `test_08_app_stops_before_plans_on_inconsistent_rules` ile doğrulanır).
+  2. `app.py` içinde kenar çubuğu eşik kelepçelemesi (`auto_limit <= manager_limit`, `max_risk_auto <= max_risk_manager`) + `resolve_ybs_rules()` / `st.stop()` savunma koruması eklendi (`test_08_app_prevents_inconsistent_rules_and_keeps_strict_validation` ile doğrulanır).

@@ -163,6 +163,30 @@ def _resolve_weights(
     return (weights[0], weights[1], weights[2])
 
 
+def _resolve_use_penalty(
+    active_plan: Mapping[str, Any],
+    rules: Mapping[str, Any] | Any,
+) -> bool:
+    """Aktif planın profil yapılandırmasına göre gecikme cezası kullanımını (use_penalty) çözer."""
+    plan_name = str(active_plan.get("name", ""))
+    default_pen = plan_name != "En Ekonomik"
+    if rules is None:
+        return default_pen
+    prof_pen = getattr(rules, "profile_use_penalty", None)
+    if isinstance(prof_pen, Mapping) and plan_name in prof_pen:
+        return bool(prof_pen[plan_name])
+    profiles = getattr(rules, "profiles", None)
+    if profiles is None and isinstance(rules, Mapping):
+        profiles = rules.get("profiles")
+    if isinstance(profiles, Mapping) and plan_name in profiles:
+        cfg = profiles[plan_name]
+        if isinstance(cfg, Mapping) and "use_penalty" in cfg:
+            return bool(cfg["use_penalty"])
+        if isinstance(cfg, (tuple, list)) and len(cfg) >= 2 and isinstance(cfg[1], bool):
+            return cfg[1]
+    return default_pen
+
+
 def _normalize_excluded_pairs(
     excluded_pairs: Iterable[tuple[str, str]] | None,
 ) -> frozenset[tuple[str, str]]:
@@ -222,6 +246,7 @@ def build_backup_plan(
 
     total_budget = _resolve_total_budget(rules, state_copy)
     weights = _resolve_weights(plan_copy, rules)
+    use_penalty = _resolve_use_penalty(plan_copy, rules)
     excluded_set = _normalize_excluded_pairs(excluded_pairs)
 
     plan_name = str(plan_copy.get("name", ""))
@@ -294,7 +319,9 @@ def build_backup_plan(
             cand_suppliers.append(sp_copy)
 
         comp_copy = copy.deepcopy(comp)
-        allocs, remaining = allocate_component(comp_copy, qty, cand_suppliers, weights)
+        allocs, remaining = allocate_component(
+            comp_copy, qty, cand_suppliers, weights, use_penalty=use_penalty
+        )
 
         backup_allocs: list[BackupAllocation] = []
         line_new_sups: list[str] = []
@@ -417,7 +444,7 @@ def build_backup_plan(
         overrun_pct = (
             round(overrun_usd / total_budget * 100.0, 2)
             if (budget_exceeded and total_budget > _EPS)
-            else 0.0
+            else (float("inf") if budget_exceeded else 0.0)
         )
         warning_text = (
             _format_supplier_budget_warning(
