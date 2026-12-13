@@ -449,6 +449,7 @@ max_budget_hi = max(2_000_000, int(rules["total_budget"] * 2))
 with sb.expander("Yetki kuralları (YBS)", expanded=True):
     default_mgr_limit = int(rules["manager_limit"])
     default_mgr_risk = float(rules["max_risk_manager"])
+    max_mgr_hi = max(2_000_000, max_budget_hi, int(default_mgr_limit * 2))
     cur_auto_limit = int(st.session_state.get("rule_auto_limit", rules["auto_limit"]))
     cur_mgr_limit = int(st.session_state.get("rule_manager_limit", default_mgr_limit))
     cur_risk_auto = float(st.session_state.get("rule_max_risk_auto", rules["max_risk_auto"]))
@@ -473,7 +474,7 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
     rules["manager_limit"] = w_number(
         "Yönetici limiti ($)",
         0,
-        2_000_000,
+        max_mgr_hi,
         default_mgr_limit,
         "rule_manager_limit",
         step=10000,

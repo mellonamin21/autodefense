@@ -238,8 +238,13 @@ def build_synthetic_dataset(orig: dict[str, Any], seed: int = SEED) -> dict[str,
         "(SUP-01, SUP-05, SUP-07, SUP-08 etkilendi)"
     )
 
+    orig_budget = float(orig["governance_rules"]["total_emergency_budget_usd"])
+    orig_mgr_limit = float(orig["governance_rules"]["manager_approve_budget_limit"])
+    scaled_mgr_limit = int(round((scaled_budget * (orig_mgr_limit / orig_budget)) / 10000.0) * 10000)
+
     gov_rules = copy.deepcopy(orig["governance_rules"])
     gov_rules["total_emergency_budget_usd"] = scaled_budget
+    gov_rules["manager_approve_budget_limit"] = scaled_mgr_limit
 
     presets = []
     for pr in orig["stress_test_presets"]:
@@ -276,6 +281,7 @@ def build_scenarios_catalog(dataset: dict[str, Any], seed: int = SEED) -> dict[s
     comps = dataset["components"]
     sups = dataset["suppliers"]
     base_budget = int(dataset["governance_rules"]["total_emergency_budget_usd"])
+    base_mgr_limit = int(dataset["governance_rules"]["manager_approve_budget_limit"])
 
     crit_ids = [c["id"] for c in comps if c["criticality_level"] == "CRITICAL"]
     high_ids = [c["id"] for c in comps if c["criticality_level"] == "HIGH"]
@@ -325,10 +331,12 @@ def build_scenarios_catalog(dataset: dict[str, Any], seed: int = SEED) -> dict[s
         delay = rng.choice([0, 2, 3, 4])
         budget_mult = round(rng.uniform(1.15, 1.45), 2)
         boost_cids = rng.sample(crit_ids, k=4)
+        normal_budget = int(round(base_budget * budget_mult / 10000) * 10000)
         changes: dict[str, Any] = {
             "disruption_event.expected_delay_days": delay,
-            "governance_rules.total_emergency_budget_usd": int(round(base_budget * budget_mult / 10000) * 10000),
+            "governance_rules.total_emergency_budget_usd": normal_budget,
             "governance_rules.auto_approve_budget_limit": rng.choice([50000, 60000, 75000]),
+            "governance_rules.manager_approve_budget_limit": normal_budget,
         }
         for cid in boost_cids:
             changes[f"{cid}.current_stock"] = int(round(comp_by_id[cid]["current_stock"] * rng.uniform(1.4, 2.0)))
@@ -436,7 +444,7 @@ def build_scenarios_catalog(dataset: dict[str, Any], seed: int = SEED) -> dict[s
         changes = {
             "governance_rules.total_emergency_budget_usd": tight_budget,
             "governance_rules.auto_approve_budget_limit": auto_lim,
-            "governance_rules.manager_approve_budget_limit": min(250000, max(auto_lim + 50000, int(tight_budget * 0.5))),
+            "governance_rules.manager_approve_budget_limit": min(base_mgr_limit, max(auto_lim + 50000, int(tight_budget * 0.5))),
         }
         add_scenario(
             "Yetersiz Bütçe",

@@ -30,7 +30,7 @@
   "governance_rules": {
     "total_emergency_budget_usd": 2600000,
     "auto_approve_budget_limit": 50000,
-    "manager_approve_budget_limit": 250000,
+    "manager_approve_budget_limit": 1860000,
     "max_budget_overrun_percent_for_auto": 15,
     "max_acceptable_risk_for_auto": 0.25,
     "critical_days_of_supply_threshold": 5,
