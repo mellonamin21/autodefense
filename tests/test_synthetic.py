@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from engine.audit import AuditLog
-from engine.governance import evaluate_plan_governance
+from engine.governance import Level, evaluate_plan_governance
 from engine.inventory import analyze_components
 from engine.kpi import compute_kpis
 from engine.loader import (
@@ -220,3 +220,68 @@ def test_top_10_chart_selection_and_csv_notice(synth_data):
     log.detect("TEST")
     csv_text = log.to_csv(notice=SYNTHETIC_NOTICE)
     assert SYNTHETIC_NOTICE in csv_text
+
+
+def test_synthetic_manager_limit_scaling_and_normal_durum_plan_gate(orig_data, synth_data, synth_scenarios):
+    # Orijinal veri ve eşikleri değişmemiş olmalı
+    assert orig_data["governance_rules"]["total_emergency_budget_usd"] == 350_000
+    assert orig_data["governance_rules"]["manager_approve_budget_limit"] == 250_000
+
+    # Sentetik taban veride yönetici limiti orijinal 250/350 oranıyla ölçekli olmalı
+    assert synth_data["governance_rules"]["total_emergency_budget_usd"] == 2_600_000
+    assert synth_data["governance_rules"]["manager_approve_budget_limit"] == 1_860_000
+
+    base_rules = load_rules(synth_data)
+    normal_auto = 0
+    normal_crisis = 0
+    normal_p05 = 0
+    crisis_non_l2 = 0
+
+    for sc in synth_scenarios:
+        s = clone(synth_data)
+        r = dict(base_rules)
+        apply_scenario_changes(s, r, sc["changes"])
+        plans = build_all_plans(s, r, include_transit=False)
+        for p in plans:
+            gov = evaluate_plan_governance(p, s, r)
+            codes = {msg.split(":", 1)[0] for msg in gov["plan_reasons"]}
+            if sc["category"] == "Normal Durum":
+                if gov["plan_level"] == Level.AUTO:
+                    normal_auto += 1
+                    assert "P-00" in codes
+                else:
+                    normal_crisis += 1
+                    assert "P-02" in codes
+                if "P-05" in codes:
+                    normal_p05 += 1
+            else:
+                if gov["plan_level"] != Level.CRISIS:
+                    crisis_non_l2 += 1
+
+    assert normal_auto == 23
+    assert normal_crisis == 1
+    assert normal_p05 == 0
+    assert crisis_non_l2 == 0
+
+
+def test_ui_synthetic_normal_durum_high_manager_limit_no_crash():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
+    assert not at.exception
+
+    synth_label = next(o for o in at.sidebar.radio(key="dataset_mode").options if "Sentetik" in o)
+    at.sidebar.radio(key="dataset_mode").set_value(synth_label).run()
+    assert not at.exception
+
+    at.sidebar.selectbox(key="syn_scen_cat").set_value("Normal Durum").run()
+    assert not at.exception
+
+    apply_btn = next(b for b in at.sidebar.button if b.label == "Senaryoyu Uygula")
+    apply_btn.click().run()
+    assert not at.exception, f"Normal Durum uygulaması hata verdi: {at.exception}"
+
+    w_mgr = at.sidebar.number_input(key="rule_manager_limit")
+    assert w_mgr.value > 2_000_000
+    assert f"{int(w_mgr.value):,}".replace(",", ".") in w_mgr.help
+

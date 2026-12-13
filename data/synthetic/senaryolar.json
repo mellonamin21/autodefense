@@ -51,6 +51,7 @@
         "disruption_event.expected_delay_days": 2,
         "governance_rules.total_emergency_budget_usd": 3090000,
         "governance_rules.auto_approve_budget_limit": 60000,
+        "governance_rules.manager_approve_budget_limit": 3090000,
         "CMP-101.current_stock": 72,
         "CMP-108.current_stock": 119,
         "CMP-107.current_stock": 115,
@@ -70,6 +71,7 @@
         "disruption_event.expected_delay_days": 4,
         "governance_rules.total_emergency_budget_usd": 3200000,
         "governance_rules.auto_approve_budget_limit": 75000,
+        "governance_rules.manager_approve_budget_limit": 3200000,
         "CMP-102.current_stock": 96,
         "CMP-108.current_stock": 108,
         "CMP-107.current_stock": 104,
@@ -86,6 +88,7 @@
         "disruption_event.expected_delay_days": 4,
         "governance_rules.total_emergency_budget_usd": 3070000,
         "governance_rules.auto_approve_budget_limit": 60000,
+        "governance_rules.manager_approve_budget_limit": 3070000,
         "CMP-101.current_stock": 62,
         "CMP-108.current_stock": 96,
         "CMP-112.current_stock": 264,
@@ -105,6 +108,7 @@
         "disruption_event.expected_delay_days": 0,
         "governance_rules.total_emergency_budget_usd": 3430000,
         "governance_rules.auto_approve_budget_limit": 50000,
+        "governance_rules.manager_approve_budget_limit": 3430000,
         "CMP-108.current_stock": 118,
         "CMP-111.current_stock": 177,
         "CMP-112.current_stock": 222,
@@ -121,6 +125,7 @@
         "disruption_event.expected_delay_days": 2,
         "governance_rules.total_emergency_budget_usd": 3460000,
         "governance_rules.auto_approve_budget_limit": 50000,
+        "governance_rules.manager_approve_budget_limit": 3460000,
         "CMP-108.current_stock": 121,
         "CMP-111.current_stock": 176,
         "CMP-107.current_stock": 104,
@@ -140,6 +145,7 @@
         "disruption_event.expected_delay_days": 2,
         "governance_rules.total_emergency_budget_usd": 3170000,
         "governance_rules.auto_approve_budget_limit": 75000,
+        "governance_rules.manager_approve_budget_limit": 3170000,
         "CMP-102.current_stock": 87,
         "CMP-111.current_stock": 188,
         "CMP-110.current_stock": 144,
@@ -156,6 +162,7 @@
         "disruption_event.expected_delay_days": 4,
         "governance_rules.total_emergency_budget_usd": 3560000,
         "governance_rules.auto_approve_budget_limit": 50000,
+        "governance_rules.manager_approve_budget_limit": 3560000,
         "CMP-110.current_stock": 140,
         "CMP-112.current_stock": 253,
         "CMP-106.current_stock": 34,
@@ -175,6 +182,7 @@
         "disruption_event.expected_delay_days": 4,
         "governance_rules.total_emergency_budget_usd": 3690000,
         "governance_rules.auto_approve_budget_limit": 60000,
+        "governance_rules.manager_approve_budget_limit": 3690000,
         "CMP-108.current_stock": 119,
         "CMP-102.current_stock": 94,
         "CMP-106.current_stock": 30,
@@ -1294,7 +1302,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 650000,
         "governance_rules.auto_approve_budget_limit": 20000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 325000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1306,7 +1314,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 910000,
         "governance_rules.auto_approve_budget_limit": 25000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 455000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1318,7 +1326,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 1170000,
         "governance_rules.auto_approve_budget_limit": 30000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 585000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1330,7 +1338,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 1430000,
         "governance_rules.auto_approve_budget_limit": 35000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 715000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1342,7 +1350,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 1690000,
         "governance_rules.auto_approve_budget_limit": 40000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 845000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1354,7 +1362,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 1300000,
         "governance_rules.auto_approve_budget_limit": 15000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 650000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
@@ -1366,7 +1374,7 @@
       "changes": {
         "governance_rules.total_emergency_budget_usd": 1040000,
         "governance_rules.auto_approve_budget_limit": 30000,
-        "governance_rules.manager_approve_budget_limit": 250000
+        "governance_rules.manager_approve_budget_limit": 520000
       },
       "expected_behavior": "Bütçe tavanı kritik olmayanlardan başlayarak kapsamayı kısar; otonom satırlar Yönetici/Kriz Masasına taşınır."
     },
