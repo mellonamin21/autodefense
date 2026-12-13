@@ -8,11 +8,9 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
-from .audit import APPROVE, AUTO, OVERRIDE, REJECT, REVERT, AuditLog
+from .audit import APPROVE, AUTO, OVERRIDE, PLAN_GATE_TARGET, REJECT, REVERT, AuditLog
 from .governance import LEVEL_LABELS, Level, evaluate_plan_governance
 from .ybs_rules import YbsRules, resolve_ybs_rules
-
-PLAN_GATE_TARGET = "PLAN_KAPISI"
 
 
 class DecisionStatus(str, Enum):
@@ -179,18 +177,23 @@ class ApprovalWorkflow:
         }
         for target_id, item in self.items.items():
             entry = latest.get(target_id)
-            if entry is None and target_id == PLAN_GATE_TARGET:
-                entry = latest.get("PLAN")
+            if target_id == PLAN_GATE_TARGET:
+                alt_entry = latest.get("PLAN")
+                if alt_entry is not None and (entry is None or alt_entry.ts > entry.ts):
+                    entry = alt_entry
             if entry is None:
                 continue
             mapped = action_to_status.get(entry.action)
-            if mapped is not None and item.status != mapped:
+            if mapped is None:
+                continue
+            if item.status != mapped or entry.ts > item.updated_at:
                 item.status = mapped
                 item.actor = entry.actor
                 item.reason = entry.reason
                 item.updated_at = entry.ts
-                if mapped == DecisionStatus.OTONOM_AKTIF:
-                    item.revert_deadline = entry.ts + timedelta(minutes=self.rules.revert_window_min)
+            if mapped == DecisionStatus.OTONOM_AKTIF:
+                item.revert_deadline = entry.ts + timedelta(minutes=self.rules.revert_window_min)
+                item.updated_at = entry.ts
 
     def sync_auto_executions(self, audit_log: AuditLog) -> None:
         """Otonom aktif satırlar için (toplam otonom limit izin veriyorsa) OTONOM kaydı oluşturur."""
@@ -322,13 +325,19 @@ class ApprovalWorkflow:
         win = self.rules.revert_window_min
         if item is None:
             return RevertStatus(target_id, False, 0.0, False, win, f"{target_id} bulunamadı.")
-        if item.initial_level != Level.AUTO:
+        if item.initial_level != Level.AUTO and item.status != DecisionStatus.OTONOM_AKTIF and item.revert_deadline is None:
             return RevertStatus(target_id, False, 0.0, False, win, "Yalnızca Seviye 0 otonom siparişler geri alınabilir.")
         if item.status == DecisionStatus.GERI_ALINDI:
             return RevertStatus(target_id, False, 0.0, False, win, "Bu otonom sipariş zaten geri alındı.")
         if item.status != DecisionStatus.OTONOM_AKTIF or item.revert_deadline is None:
             return RevertStatus(target_id, False, 0.0, False, win, f"Mevcut durum ({item.status.value}) geri alınamaz.")
-        rem = (item.revert_deadline - self._clock()).total_seconds() / 60.0
+        now = self._clock()
+        origin_ts = item.revert_deadline - timedelta(minutes=win)
+        if now < origin_ts:
+            return RevertStatus(
+                target_id, False, 0.0, False, win, "Saat geri gittiği için geri alma doğrulanamadı."
+            )
+        rem = (item.revert_deadline - now).total_seconds() / 60.0
         if rem < 0.0:
             return RevertStatus(target_id, False, 0.0, True, win, f"Geri alma penceresi ({win} dk) doldu.")
         return RevertStatus(target_id, True, round(rem, 2), False, win, f"Geri alınabilir ({rem:.1f} / {win} dk kaldı).")

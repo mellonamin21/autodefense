@@ -134,17 +134,19 @@ def run_budget_scenarios(
     base_cost: float | None = None
     prev_crit_days: float | None = None
 
-    decide_rules = {
-        "auto_limit": r.auto_limit,
-        "manager_limit": r.manager_limit,
-        "max_risk_auto": r.max_risk_auto,
-        "max_risk_manager": r.max_risk_manager,
-        "max_overrun_pct": r.max_overrun_pct,
-        "total_budget": r.total_budget,
-    }
+    decide_rules = r.to_decide_rules()
+    full_cov = {c["id"]: c["target_coverage_days"] for c in state["components"]}
+    full_plan = evaluate(state, weights, full_cov, include_transit, use_penalty=use_pen)
     for step in unique_steps:
         budget_usd = round(r.total_budget * (1.0 + step / 100.0), 2)
-        plan = fit_budget(state, weights, budget_usd, include_transit=include_transit, use_penalty=use_pen)
+        plan = fit_budget(
+            state,
+            weights,
+            budget_usd,
+            include_transit=include_transit,
+            use_penalty=use_pen,
+            precomputed_full_plan=full_plan,
+        )
         plan["name"] = profile_name
         plan["weights"] = weights
         plan["overrun_pct"] = budget_overrun_pct(plan["spend"], r.total_budget)
@@ -257,12 +259,17 @@ def decompose_stockout_root_causes(
     # CF2: Bütçe kısıtı yok + en hızlı profil
     cf_budget_fast = evaluate(state, fast_w, full_cov, include_transit, use_penalty=fast_pen)
     # CF3: Bütçe + kapasite kısıtlarını birlikte kaldır (aktif tedarikçi kapasitelerini sınırsız yap)
+    max_need = max(
+        (int(c["target_coverage_days"] * float(c["daily_consumption"])) for c in state["components"]),
+        default=0,
+    )
+    inf_cap = max(100_000, max_need * 2)
     state_inf_cap = copy.deepcopy(state)
     for s in state_inf_cap["suppliers"]:
-        if s.get("status") == "DISRUPTED":
+        if str(s.get("status", "")).strip().upper() == "DISRUPTED":
             continue
         for cap in (s.get("capabilities") or {}).values():
-            cap["max_capacity"] = max(int(cap.get("max_capacity", 0)), 100_000)
+            cap["max_capacity"] = max(int(cap.get("max_capacity", 0)), inf_cap)
     cf_no_cap = evaluate(state_inf_cap, fast_w, full_cov, include_transit, use_penalty=fast_pen)
 
     cf_b_map = {c["id"]: c for c in cf_budget["components"]}
@@ -280,9 +287,10 @@ def decompose_stockout_root_causes(
         base_unmet = int(base_comp_res[cid].get("unmet", 0))
 
         lead_times: list[int] = []
+        zero_cap_lead_times: list[int] = []
         zero_cap_active = False
         for s in state.get("suppliers", []):
-            if s.get("status") == "DISRUPTED":
+            if str(s.get("status", "")).strip().upper() == "DISRUPTED":
                 continue
             cap = (s.get("capabilities") or {}).get(cid)
             if cap and s.get("lead_time_days") is not None:
@@ -290,6 +298,7 @@ def decompose_stockout_root_causes(
                     lead_times.append(int(s["lead_time_days"]))
                 else:
                     zero_cap_active = True
+                    zero_cap_lead_times.append(int(s["lead_time_days"]))
 
         if not lead_times:
             if zero_cap_active:
@@ -332,6 +341,7 @@ def decompose_stockout_root_causes(
             continue
 
         min_lt = min(lead_times)
+        min_lt_with_expanded_cap = min(lead_times + zero_cap_lead_times)
         cb_so, cb_un = float(cf_b_map[cid]["stockout_days"]), int(cf_b_map[cid]["unmet"])
         cbf_so, cbf_un = float(cf_bf_map[cid]["stockout_days"]), int(cf_bf_map[cid]["unmet"])
         cc_so, cc_un = float(cf_c_map[cid]["stockout_days"]), int(cf_c_map[cid]["unmet"])
@@ -339,8 +349,13 @@ def decompose_stockout_root_causes(
         causes: list[str] = []
         details: list[str] = []
 
-        # Bütçe kısıtı yalnızca aynı profilde bütçe tavanı kaldırıldığında iyileşme varsa doğrudur
-        budget_helped = cb_so < base_so - _EPS or cb_un < base_unmet
+        # Bütçe kısıtı yalnızca bileşenin kapsaması bütçe nedeniyle gerçekten kısıldıysa geçerlidir
+        # (aksi halde manuel override/ret kaynaklı tükenmeler yanlışlıkla bütçeye bağlanmaz)
+        was_budget_trimmed = (
+            float(base_comp_res[cid].get("coverage", c["target_coverage_days"]))
+            < float(c["target_coverage_days"]) - _EPS
+        )
+        budget_helped = was_budget_trimmed and (cb_so < base_so - _EPS or cb_un < base_unmet)
         if budget_helped:
             causes.append(CAUSE_BUDGET)
             details.append(
@@ -364,10 +379,10 @@ def decompose_stockout_root_causes(
                 f"{cbf_so:.2f} -> {cc_so:.2f} gün, açık {cbf_un} -> {cc_un} adet oldu."
             )
 
-        if min_lt > dos + _EPS and cc_so > _EPS:
+        if min_lt_with_expanded_cap > dos + _EPS and cc_so > _EPS:
             causes.append(CAUSE_LEAD_TIME)
             details.append(
-                f"En hızlı aktif teslimat ({min_lt} gün) > mevcut stok ömrü ({dos:.1f} gün); "
+                f"En hızlı aktif teslimat ({min_lt_with_expanded_cap} gün) > mevcut stok ömrü ({dos:.1f} gün); "
                 f"sınırsız bütçe ve kapasite ile dahi {cc_so:.2f} gün tükenme önlenemiyor."
             )
 

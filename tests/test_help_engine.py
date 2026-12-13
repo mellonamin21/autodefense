@@ -16,7 +16,6 @@ from engine.help_engine import (
 from engine.loader import (
     ORIGINAL_DATA_PATH,
     SYNTHETIC_DATA_PATH,
-    clone,
     load_rules,
     load_scenarios,
     load_state,
@@ -136,18 +135,25 @@ def test_engine_module_imports_no_ui_library():
     assert not any(m.split(".")[0] in {"streamlit", "plotly", "pandas"} for m in mods)
 
 
-@pytest.mark.parametrize("q", ["neden kriz masasi", "ne yapmaliyim", "planlari karsilastir", "stok durumu", "genel durum"])
-def test_all_scenarios_run_without_error(q):
-    scs = load_scenarios()
-    for sc in scs:
+@pytest.fixture(scope="module")
+def all_scenario_bundles():
+    bundles = []
+    for sc in load_scenarios():
         path = SYNTHETIC_DATA_PATH if sc.get("is_synthetic") else ORIGINAL_DATA_PATH
         s = load_state(path)
         r = load_rules(s)
         apply_scenario_changes(s, r, sc["changes"])
         plans = build_all_plans(s, dict(r), False)
         rec = next((p for p in plans if p.get("is_recommended")), plans[0])
-        a = answer(q, state=s, rules=dict(r), plan=rec, plans=plans)
-        assert a.text.strip(), sc["id"]
+        bundles.append((sc["id"], s, dict(r), plans, rec))
+    return bundles
+
+
+@pytest.mark.parametrize("q", ["neden kriz masasi", "ne yapmaliyim", "planlari karsilastir", "stok durumu", "genel durum"])
+def test_all_scenarios_run_without_error(q, all_scenario_bundles):
+    for sc_id, s, r, plans, rec in all_scenario_bundles:
+        a = answer(q, state=s, rules=r, plan=rec, plans=plans)
+        assert a.text.strip(), sc_id
 
 
 def test_empty_plan_supplier_and_missing_display_name_do_not_crash():
@@ -193,11 +199,10 @@ def test_app_help_assistant_submit_followup_presets_synthetic_and_no_audit_mutat
     at = AppTest.from_file(app_path, default_timeout=25).run()
     assert not at.exception, f"Başlangıç hatası: {at.exception}"
 
-    # Karar Yardımcısı paneli YBS panelinden önce görünmeli
-    subheaders = [s.value for s in at.subheader]
-    help_idx = next(i for i, v in enumerate(subheaders) if "Karar Yardımcısı" in v)
-    ybs_idx = next(i for i, v in enumerate(subheaders) if "YBS Yönetişim" in v)
-    assert help_idx < ybs_idx
+    # Karar Yardımcısı "Karar ve Tahsis" sekmesinde, YBS paneli "Yönetişim (YBS)" sekmesinde olmalı
+    tab_by_label = {t.label: t for t in at.tabs}
+    assert any("Karar Yardımcısı" in s.value for s in tab_by_label["Karar ve Tahsis"].subheader)
+    assert any("YBS Yönetişim" in s.value for s in tab_by_label["Yönetişim (YBS)"].subheader)
 
     spend_before = [m.value for m in at.metric if m.label == "Bütçe içi harcama ($)"]
     audit_before = list(at.session_state["ybs_audit_log"].entries)

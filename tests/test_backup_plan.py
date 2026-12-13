@@ -45,22 +45,22 @@ def test_en_ekonomik_original_expected_backups_and_costs():
     report = build_backup_plan(plan, state, rules)
     by_key = {ln.line_key: ln for ln in report.lines}
 
-    # CMP-101/SUP-03 70 -> SUP-02 45 + SUP-06 25, ek mal 23400
+    # CMP-101/SUP-03 70 -> En Ekonomik (use_penalty=False) altında SUP-06 70, ek mal -6300 $
     c101_s03 = by_key["CMP-101/SUP-03"]
     assert c101_s03.ordered_qty == 70
     assert c101_s03.status == STATUS_FULL
-    assert [(b.supplier_id, b.qty) for b in c101_s03.backups] == [("SUP-02", 45), ("SUP-06", 25)]
+    assert [(b.supplier_id, b.qty) for b in c101_s03.backups] == [("SUP-06", 70)]
     assert c101_s03.covered_qty == 70
     assert c101_s03.unmet_qty == 0
-    assert c101_s03.extra_goods_cost_usd == pytest.approx(23400.0)
+    assert c101_s03.extra_goods_cost_usd == pytest.approx(-6300.0)
     assert c101_s03.added_fixed_shipping_usd == pytest.approx(0.0)
-    assert c101_s03.min_arrival_days == 2
+    assert c101_s03.min_arrival_days == 5
     assert c101_s03.arrival_days == 5
     # CMP-101 stok ömrü = 36/9 = 4.0 gün; en geç gelen yedek SUP-06 (5 gün) -> max(0, 5 - 4) = 1.0 gün
     assert c101_s03.days_of_supply == pytest.approx(4.0)
     assert c101_s03.stockout_gap_days == pytest.approx(1.0)
-    assert c101_s03.budget_exceeded is True
-    assert c101_s03.budget_overrun_usd == pytest.approx(339180.0 + 23400.0 - 350000.0)
+    assert c101_s03.budget_exceeded is False
+    assert c101_s03.budget_overrun_usd == pytest.approx(0.0)
 
     # CMP-105/SUP-02 40 -> SUP-06 40
     c105_s02 = by_key["CMP-105/SUP-02"]
@@ -173,8 +173,8 @@ def test_partial_and_none_unmet_qty_and_latest_backup_gap_days():
     partial_line = by_key["CMP-101/SUP-03"]
     assert partial_line.status == STATUS_PARTIAL
     assert [(b.supplier_id, b.qty, b.arrival_days) for b in partial_line.backups] == [
-        ("SUP-02", 45, 2),
         ("SUP-06", 10, 5),
+        ("SUP-02", 45, 2),
     ]
     assert partial_line.covered_qty == 55
     assert partial_line.unmet_qty == 15
@@ -242,9 +242,14 @@ def test_uses_live_rules_budget_without_reading_disk_and_handles_no_critical_ord
     assert rep_high.total_budget_usd == pytest.approx(370000.0)
     assert rep_high.budget_warnings == ()
 
-    # Canlı dict ile tavan 340.000 $ yapılınca SUP-03 ve SUP-06 uyarısı görünmeli
-    rep_low = build_backup_plan(plan, state, {**rules, "total_budget": 340000.0})
-    assert rep_low.total_budget_usd == pytest.approx(340000.0)
+    # Canlı dict ile tavan 340.000 $ yapılınca SUP-06 (340.500 $), 330.000 $ yapılınca SUP-03 ve SUP-06 uyarısı görünmeli
+    rep_340 = build_backup_plan(plan, state, {**rules, "total_budget": 340000.0})
+    assert rep_340.total_budget_usd == pytest.approx(340000.0)
+    warn_sups_340 = {imp.dropped_supplier_id for imp in rep_340.supplier_budget_impacts if imp.budget_exceeded}
+    assert "SUP-06" in warn_sups_340
+
+    rep_low = build_backup_plan(plan, state, {**rules, "total_budget": 330000.0})
+    assert rep_low.total_budget_usd == pytest.approx(330000.0)
     warn_sups = {imp.dropped_supplier_id for imp in rep_low.supplier_budget_impacts if imp.budget_exceeded}
     assert {"SUP-03", "SUP-06"}.issubset(warn_sups)
 
@@ -305,16 +310,21 @@ def test_engine_purity_immutability_and_no_activation_button():
     assert "rules.json" not in engine_src
 
     view_src = (ROOT / "ui" / "backup_plan_view.py").read_text(encoding="utf-8")
-    assert "st.button" not in view_src
-    assert ".button(" not in view_src
+    view_tree = ast.parse(view_src)
+    view_calls = {
+        node.func.attr
+        for node in ast.walk(view_tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    assert not ({"button", "form_submit_button", "download_button"} & view_calls)
 
 
 def test_app_backup_panel_readonly_notes_live_budget_and_no_plan_or_approval_mutation():
     state = load_state(ORIGINAL_DATA_PATH)
     rules = load_rules(state)
     expected_plans = build_all_plans(clone(state), dict(rules), False)
-    expected_gov_levels = [
-        int(evaluate_plan_governance(p, state, rules)["plan_level"]) for p in expected_plans
+    expected_gov_labels = [
+        evaluate_plan_governance(p, state, rules)["cumulative_effective_label"] for p in expected_plans
     ]
 
     at = AppTest.from_file(APP_PATH, default_timeout=25).run()
@@ -323,9 +333,11 @@ def test_app_backup_panel_readonly_notes_live_budget_and_no_plan_or_approval_mut
     # Plan kartları ve yetki seviyeleri motorla birebir aynı kalmalı
     spend_vals = [m.value for m in at.metric if m.label == "Bütçe içi harcama ($)"]
     penalty_vals = [m.value for m in at.metric if m.label == "14G tükenme cezası ($)"]
-    assert spend_vals == [f"{p['spend']:,.0f}" for p in expected_plans]
-    assert penalty_vals == [f"{p['penalty_total']:,.0f}" for p in expected_plans]
-    assert len(expected_gov_levels) == 3
+    assert spend_vals == [f"{p['spend']:,.0f}".replace(",", ".") for p in expected_plans]
+    assert penalty_vals == [f"{p['penalty_total']:,.0f}".replace(",", ".") for p in expected_plans]
+    md_joined = " ".join(m.value for m in at.markdown)
+    for lbl in expected_gov_labels:
+        assert lbl in md_joined
 
     # Oturumdaki onaylar ve denetim izi panel tarafından kirletilmemeli
     assert len(at.session_state["ds_approved_keys"]) == 0
@@ -349,8 +361,8 @@ def test_app_backup_panel_readonly_notes_live_budget_and_no_plan_or_approval_mut
     rows_by_key = {row["Kritik Satır"]: row for _, row in df.iterrows()}
 
     assert rows_by_key["CMP-101/SUP-03"]["Durum"] == "Tam"
-    assert "SUP-02: 45 adet + SUP-06: 25 adet" in rows_by_key["CMP-101/SUP-03"]["Yedekler (adet)"]
-    assert rows_by_key["CMP-101/SUP-03"]["Ek Mal Bedeli ($)"] == "+23.400 $"
+    assert "SUP-06: 70 adet" in rows_by_key["CMP-101/SUP-03"]["Yedekler (adet)"]
+    assert float(rows_by_key["CMP-101/SUP-03"]["Ek Mal Bedeli ($)"]) == pytest.approx(-6300.0)
     assert int(rows_by_key["CMP-101/SUP-03"]["Karşılanamayan (adet)"]) == 0
 
     assert rows_by_key["CMP-105/SUP-02"]["Durum"] == "Tam"
@@ -361,13 +373,15 @@ def test_app_backup_panel_readonly_notes_live_budget_and_no_plan_or_approval_mut
     assert int(rows_by_key["CMP-105/SUP-06"]["Karşılanamayan (adet)"]) == 12
     assert "12 adet açık" in rows_by_key["CMP-105/SUP-06"]["Yedekler (adet)"]
 
-    # Bütçe aşımı uyarısı 350.000 $ tavanında görünmeli, tavan 600.000 $ yapılınca canlı güncellenip kalkmalı
-    assert any("Bütçe aşımı uyarısı" in w.value and "SUP-03" in w.value for w in at.warning)
+    # Bütçe tavanı 340.000 $ yapılınca SUP-06 (+1.320 $) bütçe aşımı uyarısı görünmeli, 600.000 $ yapılınca kalkmalı
     assert any("350.000 $" in c.value for c in at.caption)
+    at.sidebar.number_input(key="rule_total_budget").set_value(340000).run()
+    assert not at.exception
+    assert any("Bütçe aşımı uyarısı" in w.value and "SUP-06" in w.value for w in at.warning)
     at.sidebar.number_input(key="rule_total_budget").set_value(600000).run()
     assert not at.exception
     assert any("600.000 $" in c.value for c in at.caption)
-    assert not any("Bütçe aşımı uyarısı" in w.value and "SUP-03" in w.value for w in at.warning)
+    assert not any("Bütçe aşımı uyarısı" in w.value and "SUP-06" in w.value for w in at.warning)
 
 
 def test_app_backup_panel_handles_no_critical_orders_gracefully():
@@ -425,9 +439,9 @@ def test_app_backup_panel_negative_cost_note_and_synthetic_summary_expander():
         and "varış günü ve boşluk sütununa bakın" in c.value
         for c in at.caption
     )
-    # Orijinal veride yalnızca 1 bütçe uyarısı olduğu için expander kullanılmamalı
+    # Orijinal veride bütçe aşımı sayısı <= 2 olduğu için expander kullanılmamalı
     orig_budget_warns = [w.value for w in at.warning if "Bütçe aşımı uyarısı" in w.value]
-    assert len(orig_budget_warns) == 1
+    assert len(orig_budget_warns) <= 2
     assert not any("Tedarikçi bazlı bütçe aşımı detayları" in e.label for e in at.expander)
 
     # Sentetik modda >2 bütçe uyarısı tek özet warning + kapalı expander içinde olmalı

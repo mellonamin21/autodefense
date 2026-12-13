@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+import math
 from typing import Any
 
 from .allocate import fit_budget
@@ -139,7 +140,9 @@ def analyze_decision_deadlines(
                 1 for sid, lt in offers if sid in viable_today and float(lt + d) > dos - safety_buffer + _EPS
             )
 
-        if latest_safe < -_EPS:
+        if math.isinf(latest_safe):
+            urgency = "PLANLANABİLİR (sınırsız pay)"
+        elif latest_safe < -_EPS:
             urgency = "ACİL / GECİKMİŞ"
         elif latest_safe <= 0.5 + _EPS:
             urgency = "BUGÜN KARAR VERİLMELİ"
@@ -148,9 +151,11 @@ def analyze_decision_deadlines(
         else:
             urgency = f"PLANLANABİLİR ({latest_safe:.1f} gün pay)"
 
+        dos_txt = "∞" if math.isinf(dos) else f"{dos:.2f}g"
+        safe_txt = "∞" if math.isinf(latest_safe) else f"{latest_safe:+.2f} gün"
         formula = (
-            f"Stok ömrü ({dos:.2f}g) - en hızlı teslimat ({fastest_sid}: {fastest_lt}g) "
-            f"- güvenlik tamponu ({safety_buffer:.2f}g) = {latest_safe:+.2f} gün"
+            f"Stok ömrü ({dos_txt}) - en hızlı teslimat ({fastest_sid}: {fastest_lt}g) "
+            f"- güvenlik tamponu ({safety_buffer:.2f}g) = {safe_txt}"
         )
         comp_deadlines.append(
             ComponentDeadline(
@@ -168,35 +173,41 @@ def analyze_decision_deadlines(
     base_crit_days: float | None = None
     base_pen: float | None = None
 
-    decide_rules = {
-        "auto_limit": r.auto_limit,
-        "manager_limit": r.manager_limit,
-        "max_risk_auto": r.max_risk_auto,
-        "max_risk_manager": r.max_risk_manager,
-        "max_overrun_pct": r.max_overrun_pct,
-        "total_budget": r.total_budget,
-    }
-    for idx, d in enumerate(sorted(set(delay_days_options))):
-        if d < 0:
-            raise ValueError("Erteleme günü negatif olamaz.")
+    decide_rules = r.to_decide_rules()
+    sorted_delays = sorted(set(delay_days_options))
+    if any(d < 0 for d in sorted_delays):
+        raise ValueError("Erteleme günü negatif olamaz.")
+
+    def _run_delay(d_val: int) -> tuple[dict[str, Any], dict[str, Any], float, float, float]:
         delayed_state = copy.deepcopy(state)
         for s in delayed_state["suppliers"]:
-            if s.get("status") != "DISRUPTED":
-                s["lead_time_days"] = int(s["lead_time_days"]) + d
-
-        plan = fit_budget(delayed_state, weights, r.total_budget, include_transit=include_transit, use_penalty=use_pen)
-        plan["name"] = profile_name
-        plan["weights"] = weights
-        plan["overrun_pct"] = budget_overrun_pct(plan["spend"], r.total_budget)
-        plan["authority"] = decide(plan, decide_rules)
-        gov = evaluate_plan_governance(plan, delayed_state, r)
-
-        crit_days = round(
-            sum(float(c["stockout_days"]) for c in plan["components"] if str(c["criticality"]).upper() == "CRITICAL"),
+            lt = s.get("lead_time_days")
+            if (
+                str(s.get("status", "")).strip().upper() != "DISRUPTED"
+                and isinstance(lt, (int, float))
+                and not isinstance(lt, bool)
+            ):
+                shifted = float(lt) + d_val
+                s["lead_time_days"] = int(shifted) if shifted.is_integer() else shifted
+        pl = fit_budget(delayed_state, weights, r.total_budget, include_transit=include_transit, use_penalty=use_pen)
+        pl["name"] = profile_name
+        pl["weights"] = weights
+        pl["overrun_pct"] = budget_overrun_pct(pl["spend"], r.total_budget)
+        pl["authority"] = decide(pl, decide_rules)
+        gv = evaluate_plan_governance(pl, delayed_state, r)
+        cd = round(
+            sum(float(c["stockout_days"]) for c in pl["components"] if str(c["criticality"]).upper() == "CRITICAL"),
             2,
         )
-        spend = round(float(plan["spend"]), 2)
-        pen = round(float(plan["penalty_total"]), 2)
+        sp = round(float(pl["spend"]), 2)
+        pn = round(float(pl["penalty_total"]), 2)
+        return pl, gv, cd, sp, pn
+
+    if 0 not in sorted_delays:
+        _, _, base_crit_days, base_cost, base_pen = _run_delay(0)
+
+    for idx, d in enumerate(sorted_delays):
+        plan, gov, crit_days, spend, pen = _run_delay(d)
         if base_cost is None:
             base_cost = spend
             base_crit_days = crit_days

@@ -5,54 +5,52 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from engine.loader import load_state, clone, load_rules
+from engine.governance import evaluate_plan_governance
+from engine.loader import clone, load_rules, load_state
 from engine.plans import build_all_plans
+from engine.whatif import PRESETS, apply_scenario_changes, preset_to_changes
 
 
 def show(title, s, rules):
     print("==", title)
     for p in build_all_plans(s, rules, False):
-        a = p["authority"]
+        gov = evaluate_plan_governance(p, s, rules)
         disp = p.get("display_name", p["name"])
         rec_tag = " [ONERILEN]" if p.get("is_recommended") else ""
-        print(f'{disp + rec_tag:22} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
-              f'toplam_kayip={p["total_loss"]:>10,.0f} '
-              f'varis={p["max_arrival"]:>2} risk={p["risk"]:.2f} unmet={p["unmet_total"]:>3} '
-              f'plan_seviye={a["level"]} otonom_izin={a["auto_total_allowed"]}')
+        print(
+            f'{disp + rec_tag:22} harcama={p["spend"]:>9,.0f} ceza={p["penalty_total"]:>9,.0f} '
+            f'toplam_kayip={p["total_loss"]:>10,.0f} '
+            f'varis={p["max_arrival"]:>2} risk={p["risk"]:.2f} unmet={p["unmet_total"]:>3} '
+            f'plan_seviye={int(gov["cumulative_effective_level"])} otonom_izin={gov["auto_total_allowed"]}'
+        )
         if p.get("is_recommended") and p.get("recommendation_reason"):
             print("    oneri:", p["recommendation_reason"])
-        print("    siparisler:", [(f"{o.get('supplier')}/{str(o.get('component', ''))[-3:]}", round(float(o.get("spend") or 0)), o.get("level")) for o in a.get("orders", [])])
+        print(
+            "    siparisler:",
+            [
+                (
+                    f"{ln['supplier']}/{ln['component'][-3:]}",
+                    round(float(ln["amount"])),
+                    int(ln["cumulative_level"]),
+                )
+                for ln in gov.get("lines", [])
+            ],
+        )
         if p["reductions"]:
             print("    kisinti:", p["reductions"])
 
 
-base = load_state()
-rules = load_rules(base)
-show("BASLANGIC", clone(base), dict(rules))
+def main() -> None:
+    base = load_state()
+    rules = load_rules(base)
+    show("BASLANGIC", clone(base), dict(rules))
 
-s = clone(base)
-for c in s["components"]:
-    if c["id"] == "CMP-101":
-        c["daily_consumption"] = 13
-    if c["id"] == "CMP-105":
-        c["daily_consumption"] = 10
-show("TEST-1A", s, dict(rules))
+    for preset_name, preset_cfg in PRESETS.items():
+        s = clone(base)
+        r = dict(rules)
+        apply_scenario_changes(s, r, preset_to_changes(preset_cfg))
+        show(preset_name, s, r)
 
-s = clone(base)
-for sup in s["suppliers"]:
-    if sup["id"] == "SUP-02":
-        sup["capabilities"]["CMP-101"]["max_capacity"] = 20
-    if sup["id"] == "SUP-03":
-        sup["lead_time_days"] = 7
-show("TEST-1B", s, dict(rules))
 
-r = dict(rules)
-r["auto_limit"] = 30000
-show("TEST-1C", clone(base), r)
-r = dict(rules)
-r["auto_limit"] = 40000
-s = clone(base)
-for sup in s["suppliers"]:
-    if sup["id"] == "SUP-02":
-        sup["lead_time_days"] += 3
-show("JURI: limit 40.000 + SUP-02 +3 gun", s, r)
+if __name__ == "__main__":
+    main()

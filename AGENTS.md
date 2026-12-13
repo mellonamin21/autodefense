@@ -18,6 +18,8 @@ Bu dosya, `autodefense` reposunda çalışan tüm geliştiriciler (Kişi A — H
 
 ```text
 autodefense/
+├── .streamlit/
+│   └── config.toml                     # Kurumsal açık tema temel yapılandırması
 ├── AGENTS.md                           # Ajan ve geliştirici kuralları (bu dosya)
 ├── README.md                           # Kurulum ve çalıştırma kılavuzu
 ├── pyproject.toml                      # Proje ve pytest yapılandırması
@@ -53,6 +55,9 @@ autodefense/
 │   ├── backup_plan.py                  # Aktif plandaki CRITICAL sipariş satırları için salt okunur hazır B planı
 │   └── help_engine.py                  # İstemle çalışan Karar Yardımcısı motoru (saf Python, deterministik)
 ├── ui/
+│   ├── theme.py                        # Kurumsal açık tema renk paleti, CSS kuralları ve rozet yardımcıları
+│   ├── summary.py                      # Tüm sekmelerde görünen sabit üst özet şeridi
+│   ├── charts.py                       # Ortak kurumsal temalı tüm Plotly grafikleri
 │   ├── hsd_views.py                    # Darboğaz uyarıları, alternatif kıyası, stok projeksiyonu, canlı etki paneli
 │   ├── ybs_views.py                    # [Kişi B] YBS KPI, onay kuyruğu, jüri özeti ve denetim izi paneli
 │   ├── process_views.py                # As-Is → To-Be şeması, canlı yetki matrisi ve KPI tanımları
@@ -60,8 +65,8 @@ autodefense/
 │   ├── crisis_memory_view.py           # Salt okunur Kriz Hafızası bilgi paneli
 │   ├── backup_plan_view.py             # Aktif plandaki CRITICAL satırlar için salt okunur Hazır B Planı paneli
 │   └── help_views.py                   # İstemle çalışan salt okunur Karar Yardımcısı arayüz paneli
-├── app.py                              # [Kişi A] Streamlit ana uygulama
-├── tests/                              # pytest test paketi (15 test modülü: motor, YBS, karar destek, B planı, kriz hafızası, yardımcı, UI)
+├── app.py                              # [Kişi A] 6 sekmeli kurumsal Streamlit ana uygulama
+├── tests/                              # pytest test paketi (16 test modülü: motor, YBS, karar destek, B planı, kriz hafızası, yardımcı, yeni UI/grafikler)
 └── docs/                               # As-Is → To-Be, yetki matrisi, KPI eşlemesi, el hesabı, uyum/denetim raporu ve sunum akışı
 ```
 

@@ -16,6 +16,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from .ybs_rules import load_base_rules_dict
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MEMORY_PATH = REPO_ROOT / "data" / "kriz-hafizasi-temsili.json"
 DEFAULT_RULES_PATH = REPO_ROOT / "rules" / "rules.json"
@@ -25,15 +27,18 @@ _CANONICAL_CRISIS_ORDER = ("Deniz", "Kara", "Hava", "Hammadde", "Hava koşulu")
 _EPS = 1e-9
 
 
+def confidence_level_pct(z: float) -> int:
+    """Normal z değerinden yüzdelik güven düzeyini (ör. 1.96 -> 95) döndürür."""
+    return round(math.erf(float(z) / math.sqrt(2.0)) * 100.0)
+
+
 def _resolve_crisis_memory_config(rules: dict[str, Any] | None = None) -> dict[str, Any]:
     """rules/rules.json içindeki crisis_memory bloğunu çözer ve doğrular."""
     raw_cfg: Any = None
     if isinstance(rules, dict) and "crisis_memory" in rules:
         raw_cfg = rules["crisis_memory"]
     else:
-        if not DEFAULT_RULES_PATH.is_file():
-            raise FileNotFoundError(f"Kural dosyası bulunamadı: {DEFAULT_RULES_PATH}")
-        file_rules = json.loads(DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+        file_rules = load_base_rules_dict(DEFAULT_RULES_PATH)
         raw_cfg = file_rules.get("crisis_memory")
 
     if not isinstance(raw_cfg, dict):
@@ -102,6 +107,12 @@ def load_memory(path: Path | str = DEFAULT_MEMORY_PATH) -> dict[str, Any]:
         for field in ("kriz_id", "tedarikci_id", "parca_id", "adet", "gecikme_gun"):
             if field not in rec:
                 raise ValueError(f"teslimatlar[{idx}] kaydında '{field}' alanı eksik.")
+        adet = rec["adet"]
+        if isinstance(adet, bool) or not isinstance(adet, int) or adet < 0:
+            raise ValueError(f"teslimatlar[{idx}].adet negatif olmayan tamsayı olmalıdır (bulunan: {adet!r}).")
+        gec = rec["gecikme_gun"]
+        if isinstance(gec, bool) or not isinstance(gec, (int, float)) or not math.isfinite(float(gec)):
+            raise ValueError(f"teslimatlar[{idx}].gecikme_gun sonlu sayı olmalıdır (bulunan: {gec!r}).")
 
     return data
 
@@ -200,9 +211,9 @@ def assess(
     )
 
     total = len(recs)
-    on_time = sum(1 for r in recs if float(r["gecikme_gun"]) <= 0.0)
+    on_time = sum(1 for r in recs if float(r["gecikme_gun"]) <= _EPS)
     total_units = sum(int(r["adet"]) for r in recs)
-    on_time_units = sum(int(r["adet"]) for r in recs if float(r["gecikme_gun"]) <= 0.0)
+    on_time_units = sum(int(r["adet"]) for r in recs if float(r["gecikme_gun"]) <= _EPS)
 
     if total > 0:
         on_time_rate: float | None = on_time / total
@@ -277,6 +288,7 @@ def _format_supplier_line(
     all_stat: dict[str, Any],
     *,
     include_rates: bool,
+    ci_pct: int = 95,
 ) -> str:
     price_txt = f"{component_id} birim fiyat: {_fmt_unit_cost(unit_cost)}"
 
@@ -286,7 +298,7 @@ def _format_supplier_line(
         ci_txt = f"[{_fmt_pct(comp_stat['ci_low'])} – {_fmt_pct(comp_stat['ci_high'])}]"
         comp_txt = (
             f"{component_id} kayıtları: {comp_stat['on_time']}/{comp_stat['total']} "
-            f"({_fmt_pct(comp_stat['on_time_rate'])}, %95 GA {ci_txt}, "
+            f"({_fmt_pct(comp_stat['on_time_rate'])}, %{ci_pct} GA {ci_txt}, "
             f"adet bazlı {_fmt_pct(comp_stat['unit_on_time_rate'])})"
         )
     else:
@@ -319,12 +331,14 @@ def compare_sentence(
     """İki tedarikçinin geçmiş kayıtlarını kısa satırlar halinde, tahmin ve tavsiye olmadan özetler."""
     cfg = _resolve_crisis_memory_config(rules)
     min_samples: int = cfg["min_samples"]
+    ci_pct = confidence_level_pct(cfg["confidence_z"])
     selected_crisis = crisis_type or ALL_CRISIS_LABEL
+    resolved_rules = {"crisis_memory": cfg}
 
-    comp_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=component_id, rules=rules)
-    comp_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=component_id, rules=rules)
-    all_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=None, rules=rules)
-    all_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=None, rules=rules)
+    comp_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=component_id, rules=resolved_rules)
+    comp_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=component_id, rules=resolved_rules)
+    all_a = assess(memory, supplier_a, crisis_type=selected_crisis, component_id=None, rules=resolved_rules)
+    all_b = assess(memory, supplier_b, crisis_type=selected_crisis, component_id=None, rules=resolved_rules)
 
     has_both_records = comp_a["total"] > 0 and comp_b["total"] > 0
 
@@ -343,6 +357,7 @@ def compare_sentence(
             comp_a,
             all_a,
             include_rates=has_both_records,
+            ci_pct=ci_pct,
         ),
         _format_supplier_line(
             supplier_b,
@@ -351,6 +366,7 @@ def compare_sentence(
             comp_b,
             all_b,
             include_rates=has_both_records,
+            ci_pct=ci_pct,
         ),
     ]
 
@@ -358,7 +374,7 @@ def compare_sentence(
         lines.append("- Bu filtrede karşılaştırma için yeterli kayıt yok.")
     elif _intervals_overlap(comp_a, comp_b):
         lines.append(
-            "- Karşılaştırma notu: %95 güven aralıkları örtüşüyor; geçmiş oran farkı kesin ayrım göstermez."
+            f"- Karşılaştırma notu: %{ci_pct} güven aralıkları örtüşüyor; geçmiş oran farkı kesin ayrım göstermez."
         )
 
     limited_ids = [

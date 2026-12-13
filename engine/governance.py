@@ -94,6 +94,8 @@ def usd(amount: float) -> str:
 
 def component_status(days_of_supply: float, rules: YbsRules | dict[str, Any] | None = None) -> str:
     """R-06: Stok ömrüne göre bileşen alarm durumunu döndürür."""
+    if math.isnan(days_of_supply):
+        raise ValueError("Stok ömrü geçerli bir sayı olmalıdır (NaN).")
     if days_of_supply < 0:
         raise ValueError(f"Stok ömrü negatif olamaz: {days_of_supply}")
     r = resolve_ybs_rules(rules)
@@ -119,6 +121,9 @@ def evaluate_order_line(
     rules: YbsRules | dict[str, Any] | None = None,
     stockout_days: float | None = None,
     shipping_share: float = 0.0,
+    *,
+    sup_map: dict[str, dict[str, Any]] | None = None,
+    comp_map: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Tek bir sipariş satırını S-00..S-05 kurallarına göre değerlendirir.
 
@@ -137,15 +142,19 @@ def evaluate_order_line(
     goods_amount = qty * unit_cost
     if "spend" in line:
         amount = float(line["spend"])
+        if not math.isfinite(amount) or amount < 0:
+            raise ValueError(f"Satır tutarı negatif veya geçersiz olamaz: {comp_id}/{sup_id} ({amount})")
         ship_part = max(0.0, amount - goods_amount)
     else:
         ship_part = float(line.get("shipping_share", shipping_share))
-        if ship_part < 0:
+        if not math.isfinite(ship_part) or ship_part < 0:
             raise ValueError(f"Nakliye payı negatif olamaz: {ship_part}")
         amount = goods_amount + ship_part
 
-    sup_map = {s["id"]: s for s in state.get("suppliers", [])}
-    comp_map = {c["id"]: c for c in state.get("components", [])}
+    if sup_map is None:
+        sup_map = {s["id"]: s for s in state.get("suppliers", [])}
+    if comp_map is None:
+        comp_map = {c["id"]: c for c in state.get("components", [])}
 
     if "route_risk" in line:
         route_risk = float(line["route_risk"])
@@ -198,6 +207,12 @@ def evaluate_order_line(
             (Level.MANAGER, f"S-05: kritik bileşen {sod:.1f} gün stoksuz kalıyor")
         )
 
+    sup_status = str(line.get("status") or (sup_map.get(sup_id) or {}).get("status", "ACTIVE")).strip().upper()
+    if sup_status == "DISRUPTED":
+        hits.append(
+            (Level.MANAGER, f"S-04: kesintideki (DISRUPTED) tedarikçi ({sup_id}) manuel yönlendirme gerektirir")
+        )
+
     if hits:
         level = max(h[0] for h in hits)
         reasons = [h[1] for h in hits]
@@ -238,6 +253,7 @@ def evaluate_plan_governance(
 
     comp_results = {c["id"]: c for c in plan.get("components", [])}
     comp_defs = {c["id"]: c for c in state.get("components", [])}
+    sup_map = {s["id"]: s for s in state.get("suppliers", [])}
     order_spend = {
         (o.get("component"), o.get("supplier")): float(o["spend"])
         for o in plan.get("orders", [])
@@ -261,7 +277,9 @@ def evaluate_plan_governance(
         line_input = dict(raw_line)
         if "spend" not in line_input and (cid, sid) in order_spend:
             line_input["spend"] = order_spend[(cid, sid)]
-        res = evaluate_order_line(line_input, state, r, stockout_days=sod)
+        res = evaluate_order_line(
+            line_input, state, r, stockout_days=sod, sup_map=sup_map, comp_map=comp_defs
+        )
         evaluated_lines.append(res)
         queue[res["level"]].append(res)
 
@@ -298,10 +316,7 @@ def evaluate_plan_governance(
             )
         hits.append((Level.CRISIS, msg))
     elif over > _EPS:
-        if math.isinf(over):
-            msg = f"P-03: bütçe 0 $ (tavan aşımı), plan maliyeti {usd(spend)}"
-        else:
-            msg = f"P-03: bütçe aşımı %{over:.1f} (0 - %{r.max_overrun_pct:g} bandı)"
+        msg = f"P-03: bütçe aşımı %{over:.1f} (0 - %{r.max_overrun_pct:g} bandı)"
         hits.append((Level.MANAGER, msg))
 
     if spend > r.manager_limit + _EPS:
@@ -337,10 +352,9 @@ def evaluate_plan_governance(
 
     effective = max((plan_level, *(item["level"] for item in evaluated_lines)))
     auto_lines_total = sum(item["amount"] for item in queue[Level.AUTO])
-    auto_total_allowed = auto_lines_total <= r.auto_limit + _EPS
+    auto_total_allowed = (not r.enforce_total_auto_cumulative) or (auto_lines_total <= r.auto_limit + _EPS)
 
     # Kümülatif yetki analizi (S-06 aynı tedarikçi, S-07 aynı bileşen, S-08 kümülatif otonom)
-    sup_map = {s["id"]: s for s in state.get("suppliers", [])}
     by_supplier: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_component: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in evaluated_lines:

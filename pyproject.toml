@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "AUTODEFENSE Senaryo 1 (Arka Hat) - Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi"
 requires-python = ">=3.13"
 dependencies = [
-    "streamlit>=1.40",
+    "streamlit>=1.51",
     "pandas>=2.2",
     "plotly>=5.20",
 ]

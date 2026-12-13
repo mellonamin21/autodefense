@@ -2,8 +2,8 @@
 
 > **Proje:** AUTODEFENSE — Senaryo 1 (Arka Hat): Kriz Anında Otonom Tedarik ve Alternatif Rota Karar Sistemi  
 > **Denetlenen Repo:** `https://github.com/mellonamin21/autodefense`  
-> **Dal:** `fix/denetim-ve-senaryo-tam-uyum` (`feat/karar-destek-motoru` üzerine)  
-> **Doğrulama:** `pytest -v` → **61/61 test geçti (10,27 sn)**
+> **Anlık Görüntü Dalı:** `fix/denetim-ve-senaryo-tam-uyum` (`feat/karar-destek-motoru` üzerine — tarihsel denetim raporu; güncel arayüz 6 sekmeli açık kurumsal temaya geçmiştir)  
+> **O Dönemki Doğrulama:** `pytest -v` → **61/61 test geçti (10,27 sn)**
 
 ---
 

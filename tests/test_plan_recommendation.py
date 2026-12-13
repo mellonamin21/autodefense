@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 
 import pytest
@@ -16,7 +15,7 @@ from engine.loader import (
     load_scenarios,
     load_state,
 )
-from engine.override import OverrideRequest, PlanSession, commit_override, preview_override, rebuild_plan_from_lines
+from engine.override import rebuild_plan_from_lines
 from engine.plans import apply_plan_recommendations, build_all_plans, plan_display_name, plan_report_csv
 from engine.whatif import apply_scenario_changes
 

@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from .allocate import stockout_days as _sim_stockout_days
 from .audit import AuditLog
 from .governance import Level, evaluate_plan_governance
 from .ybs_rules import YbsRules, resolve_ybs_rules
@@ -48,21 +49,9 @@ def no_action_penalty_usd(state: dict[str, Any], include_transit: bool = False) 
     """Hiç acil sipariş verilmezse hedef kapsama süresinde oluşacak toplam tükenme cezası."""
     total = 0.0
     for comp in state.get("components", []):
-        stock = float(comp["current_stock"])
-        cons = float(comp["daily_consumption"])
-        horizon = int(math.ceil(float(comp["target_coverage_days"])))
+        horizon = float(comp["target_coverage_days"])
         pen = float(comp["daily_stockout_penalty_usd"])
-        if cons <= 0 or horizon <= 0:
-            continue
-        arrivals: list[tuple[float, float]] = []
-        transit = comp.get("in_transit_delayed")
-        if include_transit and isinstance(transit, dict):
-            arrivals.append((float(transit["revised_eta_days"]), float(transit["quantity"])))
-        days = 0.0
-        for d in range(1, horizon + 1):
-            inv = stock + sum(q for ar, q in arrivals if ar <= d) - cons * d
-            if inv < 0:
-                days += min(1.0, -inv / cons)
+        days = _sim_stockout_days(comp, [], horizon, include_transit)
         total += days * pen
     return total
 
@@ -129,10 +118,14 @@ def compute_kpis(
 
     auto_allowed = bool(gov.get("auto_total_allowed", True))
     auto_targets = {
-        item["key"] for item in lines if item["level"] == Level.AUTO and auto_allowed
+        item["key"]
+        for item in lines
+        if item["level"] == Level.AUTO and auto_allowed
     }
     human_targets = {
-        item["key"] for item in lines if item["level"] > Level.AUTO or not auto_allowed
+        item["key"]
+        for item in lines
+        if item["level"] > Level.AUTO or not auto_allowed
     }
     require_gate = gov["plan_level"] > Level.AUTO
     minutes = log.plan_decision_minutes(
@@ -193,9 +186,9 @@ def compute_kpis(
             category="Yönetişim (Bilgi)",
             value=auto_share,
             unit="%",
-            target="bilgi",
+            target="Gösterge",
             ok=None,
-            formula="Seviye 0 sipariş satırı / toplam sipariş satırı x 100",
+            formula="otonom yürütülebilir Seviye 0 sipariş satırı (S-08 kilitli değilse) / toplam sipariş satırı x 100",
             source="Satır bazlı onay kuyruğu",
         ),
     ]

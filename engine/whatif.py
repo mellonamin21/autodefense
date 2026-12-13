@@ -1,7 +1,10 @@
 # Hazır stres testi, canlı jüri ve sentetik senaryo uygulayıcısı
 from __future__ import annotations
 
+import math
 from typing import Any
+
+from .ybs_rules import GOV_TO_RULE_KEY
 
 PRESETS = {
     "TEST-1A: Tüketim +%40": {"cons": {"CMP-101": 13, "CMP-105": 10}},
@@ -10,20 +13,11 @@ PRESETS = {
     "JÜRİ: Otonomi 40.000 $ + SUP-02 +3 gün": {"rule": {"auto_limit": 40000}, "lead": {"SUP-02": 5}},
 }
 
-_GOV_TO_RULE = {
-    "total_emergency_budget_usd": "total_budget",
-    "auto_approve_budget_limit": "auto_limit",
-    "manager_approve_budget_limit": "manager_limit",
-    "max_budget_overrun_percent_for_auto": "max_overrun_pct",
-    "max_acceptable_risk_for_auto": "max_risk_auto",
-    "high_risk_threshold": "max_risk_manager",
-    "critical_days_of_supply_threshold": "critical_dos",
-    "warning_days_of_supply_threshold": "warning_dos",
-    "override_requires_reason": "override_requires_reason",
-}
-
-
+_GOV_TO_RULE = GOV_TO_RULE_KEY
 _RULE_TO_GOV = {v: k for k, v in _GOV_TO_RULE.items()}
+_POSITIVE_FIELDS = frozenset({"daily_consumption", "target_coverage_days", "lead_time_days", "unit_cost"})
+_NON_NEGATIVE_FIELDS = frozenset({"current_stock", "safety_stock", "daily_stockout_penalty_usd", "max_capacity", "fixed_shipping_cost_usd", "expected_delay_days"})
+_UNIT_INTERVAL_FIELDS = frozenset({"reliability_score", "route_disruption_risk"})
 
 
 def preset_to_changes(preset: dict[str, Any]) -> dict[str, Any]:
@@ -64,12 +58,25 @@ def apply_scenario_changes(
             raise ValueError(f"Geçersiz değişiklik yolu: {path!r}")
 
         if head == "governance_rules":
-            field = rest[-1]
-            state.setdefault("governance_rules", {})[field] = value
+            if len(rest) != 1:
+                raise ValueError(f"Geçersiz governance_rules yolu: {path!r}")
+            field = rest[0]
             if field in _GOV_TO_RULE:
+                state.setdefault("governance_rules", {})[field] = value
                 rules[_GOV_TO_RULE[field]] = value
+            elif field in _RULE_TO_GOV:
+                gov_key = _RULE_TO_GOV[field]
+                state.setdefault("governance_rules", {})[gov_key] = value
+                rules[field] = value
+            else:
+                state.setdefault("governance_rules", {})[field] = value
         elif head == "disruption_event":
-            field = rest[-1]
+            if len(rest) != 1:
+                raise ValueError(f"Geçersiz disruption_event yolu: {path!r}")
+            field = rest[0]
+            if field == "expected_delay_days":
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) < 0:
+                    raise ValueError(f"disruption_event.expected_delay_days negatif olmayan sayı olmalıdır: {value!r}")
             state.setdefault("disruption_event", {})[field] = value
             if field == "expected_delay_days":
                 delay = int(value)
@@ -83,19 +90,44 @@ def apply_scenario_changes(
                 if not isinstance(node, dict) or key not in node:
                     raise KeyError(f"Bileşen yolu bulunamadı: {path}")
                 node = node[key]
-            node[rest[-1]] = value
+            leaf = rest[-1]
+            if not isinstance(node, dict) or leaf not in node:
+                raise KeyError(f"Bileşen alanı bulunamadı: {path}")
+            _validate_leaf_value(path, leaf, value)
+            node[leaf] = value
         elif head in sup_by_id:
             node = sup_by_id[head]
             for key in rest[:-1]:
                 if not isinstance(node, dict) or key not in node:
                     raise KeyError(f"Tedarikçi yolu bulunamadı: {path}")
                 node = node[key]
-            node[rest[-1]] = value
+            leaf = rest[-1]
+            if not isinstance(node, dict) or leaf not in node:
+                raise KeyError(f"Tedarikçi alanı bulunamadı: {path}")
+            _validate_leaf_value(path, leaf, value)
+            node[leaf] = value
         else:
             raise KeyError(f"Bilinmeyen senaryo hedef ID'si: {head!r} (yol: {path!r})")
 
     # Etkilenen tedarikçi listesini güncel status alanıyla senkron tut
     if "disruption_event" in state:
         state["disruption_event"]["affected_supplier_ids"] = sorted(
-            s["id"] for s in state.get("suppliers", []) if s.get("status") == "DISRUPTED"
+            s["id"]
+            for s in state.get("suppliers", [])
+            if str(s.get("status", "")).strip().upper() == "DISRUPTED"
         )
+
+
+def _validate_leaf_value(path: str, leaf: str, value: Any) -> None:
+    if leaf in _POSITIVE_FIELDS:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError(f"{path} pozitif bir sayı olmalıdır (bulunan: {value!r}).")
+    elif leaf in _NON_NEGATIVE_FIELDS:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) < 0:
+            raise ValueError(f"{path} negatif olmayan bir sayı olmalıdır (bulunan: {value!r}).")
+    elif leaf in _UNIT_INTERVAL_FIELDS:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or not 0.0 <= float(value) <= 1.0:
+            raise ValueError(f"{path} 0..1 aralığında olmalıdır (bulunan: {value!r}).")
+    elif leaf == "status":
+        if not isinstance(value, str) or value.strip().upper() not in {"ACTIVE", "DISRUPTED"}:
+            raise ValueError(f"{path} ACTIVE veya DISRUPTED olmalıdır (bulunan: {value!r}).")
