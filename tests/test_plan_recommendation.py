@@ -244,7 +244,8 @@ def test_ui_default_recommended_display_csv_and_manual_selection_preserved():
     assert entries_before >= 3
 
     # TEST-1A uygula -> öneri En Ekonomik olsa da kullanıcının elle seçtiği Dengeli ve AuditLog korunmalı
-    at.sidebar.button[0].click().run()
+    test1a = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1A" in o)
+    at.selectbox(key="scenario_selector").set_value(test1a).run()
     assert not at.exception
     assert at.selectbox(key="selected_plan_name").value == "Dengeli (önerilen)"
     assert len(at.session_state["ybs_audit_log"].entries) == entries_before
@@ -256,18 +257,18 @@ def test_ui_default_recommended_display_csv_and_manual_selection_preserved():
     assert not at.exception
     assert at.selectbox(key="selected_plan_name").value == "En Ekonomik"
 
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Çoklu Kriz").run()
-    at.sidebar.text_input(key="syn_scen_q").set_value("SYN-SCEN-038").run()
-    at.sidebar.button[0].click().run()
+    at.selectbox(key="syn_scen_cat").set_value("Çoklu Kriz").run()
+    at.text_input(key="syn_scen_q").set_value("SYN-SCEN-038").run()
+    at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
     assert at.selectbox(key="selected_plan_name").value == "Dengeli (önerilen)"
 
     # Şimdi kullanıcı elle "En Hızlı" seçsin ve ardından En Ekonomik öneren başka bir senaryoya geçsin
     at.selectbox(key="selected_plan_name").set_value("En Hızlı").run()
     assert not at.exception
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Yetersiz Bütçe").run()
-    at.sidebar.text_input(key="syn_scen_q").set_value("SYN-SCEN-045").run()
-    at.sidebar.button[0].click().run()
+    at.selectbox(key="syn_scen_cat").set_value("Yetersiz Bütçe").run()
+    at.text_input(key="syn_scen_q").set_value("SYN-SCEN-045").run()
+    at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
     assert at.selectbox(key="selected_plan_name").value == "En Hızlı"
 
@@ -309,9 +310,9 @@ def test_ui_override_and_approvals_preserved_when_recommendation_does_not_alter_
     syn_audit_count = len(at.session_state["ybs_audit_log"].entries)
     assert syn_audit_count > 1
 
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Çoklu Kriz").run()
-    at.sidebar.text_input(key="syn_scen_q").set_value("SYN-SCEN-038").run()
-    at.sidebar.button[0].click().run()
+    at.selectbox(key="syn_scen_cat").set_value("Çoklu Kriz").run()
+    at.text_input(key="syn_scen_q").set_value("SYN-SCEN-038").run()
+    at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
     # Onay/denetim geçmişi mevcutken öneri Dengeli'ye dönse dahi kullanıcının çalıştığı plan (En Ekonomik) ve onayları korunur
     assert at.selectbox(key="selected_plan_name").value == "En Ekonomik"

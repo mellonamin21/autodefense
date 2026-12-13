@@ -56,7 +56,8 @@ def test_decision_2_auto_total_rule_engine_and_ui():
     at.run()
     at.selectbox(key="selected_plan_name").set_value("Dengeli (önerilen)").run()
     assert any(b.key == "ybs_batch_auto" for b in at.button), "Toplam <= 50k $ iken toplu otonom butonu görünmeli"
-    at.sidebar.button[2].click().run()  # TEST-1C: 30.000 $
+    test1c = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1C" in o)
+    at.selectbox(key="scenario_selector").set_value(test1c).run()  # TEST-1C: 30.000 $
     assert not any(b.key == "ybs_batch_auto" for b in at.button), "Toplam > 30k $ iken toplu otonom butonu kilitlenmeli"
 
 
@@ -105,7 +106,8 @@ def test_extra_loader_paths_work_from_any_cwd(monkeypatch, tmp_path):
 def test_extra_cap_over_applied_before_supplier_slider():
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
-    at.sidebar.button[1].click().run()  # TEST-1B: SUP-02/CMP-101 max_capacity = 20
+    test1b = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1B" in o)
+    at.selectbox(key="scenario_selector").set_value(test1b).run()  # TEST-1B: SUP-02/CMP-101 max_capacity = 20
     at.sidebar.selectbox(key="selected_edit_sup").set_value("SUP-02").run()
     at.sidebar.slider(key="edit_sup_cap_SUP-02").set_value(50).run()
 

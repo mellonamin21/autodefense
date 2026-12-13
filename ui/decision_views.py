@@ -44,6 +44,7 @@ from engine.tradeoff import (
 )
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
+from ui.charts import budget_tradeoff_chart, root_cause_chart
 
 
 def _sim_now() -> datetime:
@@ -165,52 +166,7 @@ def _render_plan_diff(diff: PlanDiff, title: str) -> None:
 
 
 def _budget_curve_figure(analysis: BudgetTradeoffAnalysis) -> go.Figure:
-    pts = analysis.points
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=[p.budget_usd for p in pts],
-            y=[p.critical_stockout_days for p in pts],
-            mode="lines+markers+text",
-            name="Kritik Stoksuz Gün",
-            text=[f"+%{p.step_pct:g}" for p in pts],
-            textposition="top center",
-            line={"color": "#d62728", "width": 3},
-            marker={"size": 10},
-            hovertext=[
-                (
-                    f"<b>Bütçe (+%{p.step_pct:g}): {usd(p.budget_usd)}</b><br>"
-                    f"Toplam Maliyet: {usd(p.total_cost)} (Nakliye: {usd(p.fixed_shipping_total)})<br>"
-                    f"Kritik Stoksuz Gün: {p.critical_stockout_days:.1f} gün<br>"
-                    f"Kurtarılan Gün: {p.saved_critical_stockout_days:.1f} gün<br>"
-                    f"Karşılanamayan: {p.total_unmet_qty} adet<br>"
-                    f"Yetki: {LEVEL_LABELS[p.effective_level]}"
-                )
-                for p in pts
-            ],
-            hoverinfo="text",
-        )
-    )
-    fig.add_trace(
-        go.Bar(
-            x=[p.budget_usd for p in pts],
-            y=[p.total_unmet_qty for p in pts],
-            name="Karşılanamayan Talep (adet)",
-            yaxis="y2",
-            opacity=0.25,
-            marker_color="#1f77b4",
-        )
-    )
-    fig.update_layout(
-        title="Bütçe – Kritik Tükenme Ödünleşim Eğrisi",
-        xaxis_title="Bütçe Seviyesi ($)",
-        yaxis={"title": "Kritik Stoksuz Gün", "rangemode": "tozero"},
-        yaxis2={"title": "Karşılanamayan Talep (Adet)", "overlaying": "y", "side": "right", "rangemode": "tozero"},
-        legend={"orientation": "h", "y": 1.12},
-        height=390,
-        margin={"l": 35, "r": 35, "t": 55, "b": 35},
-    )
-    return fig
+    return budget_tradeoff_chart(analysis)
 
 
 def render_decision_support_suite(
@@ -225,7 +181,6 @@ def render_decision_support_suite(
     sla_snaps: list[Any] | None = None,
 ) -> None:
     """Bütünleşik Karar Destek Paneli: Override Fark, Bütçe Eğrisi, Kök Neden, SLA, Kısmi Onay, Karar Son Saati."""
-    st.divider()
     st.subheader("Akıllı Kriz Karar Destek ve Yönetişim Merkezi")
     ds_flash = st.session_state.pop("ds_flash_success", None)
     if ds_flash:
@@ -531,7 +486,7 @@ def render_decision_support_suite(
             state, rules, profile_name=active_plan.get("name", "Dengeli (önerilen)"), include_transit=include_transit
         )
         st.info(tradeoff.recommendation_note)
-        st.plotly_chart(_budget_curve_figure(tradeoff), width="stretch")
+        st.plotly_chart(_budget_curve_figure(tradeoff), width="stretch", key="ds_budget_tradeoff_chart")
 
         st.dataframe(
             pd.DataFrame(
@@ -574,6 +529,9 @@ def render_decision_support_suite(
         if not rcs:
             st.success("Aktif planda stok tükenmesi veya karşılanamayan talep yok.")
         else:
+            rc_fig = root_cause_chart(rcs)
+            if rc_fig is not None:
+                st.plotly_chart(rc_fig, width="stretch", key="ds_root_cause_chart")
             st.dataframe(
                 pd.DataFrame(
                     [

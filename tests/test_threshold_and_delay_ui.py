@@ -99,12 +99,13 @@ def test_presets_test1a_1b_1c_and_reset_keep_exact_thresholds():
     at.sidebar.slider(key="rule_max_risk_auto").set_value(0.70).run()
     assert at.session_state["rule_max_risk_auto"] == pytest.approx(0.55)
 
-    def _click_sidebar_button(prefix: str) -> None:
-        btn = next(b for b in at.sidebar.button if b.label.startswith(prefix))
-        btn.click().run()
+    def _select_scenario(prefix: str) -> None:
+        sb = at.selectbox(key="scenario_selector")
+        opt = next(o for o in sb.options if o.startswith(prefix))
+        sb.set_value(opt).run()
 
     # TEST-1A
-    _click_sidebar_button("TEST-1A")
+    _select_scenario("TEST-1A")
     _assert_page_healthy_with_tables(at)
     assert at.session_state["rule_auto_limit"] == 50000
     assert at.session_state["rule_manager_limit"] == 250000
@@ -113,7 +114,7 @@ def test_presets_test1a_1b_1c_and_reset_keep_exact_thresholds():
     assert not any("indirildi" in w.value for w in at.sidebar.warning)
 
     # TEST-1B
-    _click_sidebar_button("TEST-1B")
+    _select_scenario("TEST-1B")
     _assert_page_healthy_with_tables(at)
     assert at.session_state["rule_auto_limit"] == 50000
     assert at.session_state["rule_manager_limit"] == 250000
@@ -121,7 +122,7 @@ def test_presets_test1a_1b_1c_and_reset_keep_exact_thresholds():
     assert at.session_state["rule_max_risk_manager"] == pytest.approx(0.55)
 
     # TEST-1C
-    _click_sidebar_button("TEST-1C")
+    _select_scenario("TEST-1C")
     _assert_page_healthy_with_tables(at)
     assert at.session_state["rule_auto_limit"] == 30000
     assert at.session_state["rule_manager_limit"] == 250000
@@ -129,7 +130,7 @@ def test_presets_test1a_1b_1c_and_reset_keep_exact_thresholds():
     assert at.session_state["rule_max_risk_manager"] == pytest.approx(0.55)
 
     # Sıfırla
-    _click_sidebar_button("Sıfırla")
+    _select_scenario("Başlangıç")
     _assert_page_healthy_with_tables(at)
     assert at.session_state["rule_auto_limit"] == 50000
     assert at.session_state["rule_manager_limit"] == 250000

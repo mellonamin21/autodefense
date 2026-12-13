@@ -272,16 +272,17 @@ def test_app_renders_all_scenario_views_and_zero_capacity_safe():
     assert not any(b.key == "ybs_batch_auto" for b in at.button)
 
     # TEST-1A, TEST-1B, TEST-1C hatasız çalışır
-    for idx in (0, 1, 2):
-        at.sidebar.button[idx].click().run()
+    for preset_code in ("TEST-1A", "TEST-1B", "TEST-1C"):
+        opt = next(o for o in at.selectbox(key="scenario_selector").options if preset_code in o)
+        at.selectbox(key="scenario_selector").set_value(opt).run()
         assert not at.exception
 
     # Sentetik veri + tam tedarik kesintisi (sıfır kapasite -> boş gov["lines"]) process_views'ı çökertmemeli
     at.sidebar.radio(key="dataset_mode").set_value("Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)").run()
     assert not at.exception
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Alternatif Tedarikçi Kalmaması").run()
-    at.sidebar.text_input(key="syn_scen_q").set_value("SYN-SCEN-057").run()
-    at.sidebar.button[0].click().run()
+    at.selectbox(key="syn_scen_cat").set_value("Alternatif Tedarikçi Kalmaması").run()
+    at.text_input(key="syn_scen_q").set_value("SYN-SCEN-057").run()
+    at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
 
 
@@ -326,9 +327,11 @@ def test_ux_audit_regressions_fixed():
     assert not any(e.action in (SLA_BREACH, ESCALATE) for e in log_after_reset.entries)
 
     # 5) TEST-1C -> Sıfırla sonrası rule_auto_limit açıkça 50000'e döner; Sentetik Veri'de rule_total_budget 2600000 olur
-    at.sidebar.button[2].click().run()  # TEST-1C
+    test1c = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1C" in o)
+    at.selectbox(key="scenario_selector").set_value(test1c).run()  # TEST-1C
     assert at.session_state["rule_auto_limit"] == 30000
-    at.sidebar.button[4].click().run()  # Sıfırla (başlangıç krizi)
+    default_opt = next(o for o in at.selectbox(key="scenario_selector").options if "Başlangıç" in o)
+    at.selectbox(key="scenario_selector").set_value(default_opt).run()  # Sıfırla (başlangıç krizi)
     assert at.session_state["rule_auto_limit"] == 50000
     at.sidebar.radio(key="dataset_mode").set_value("Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)").run()
     assert at.session_state["rule_total_budget"] == 2600000

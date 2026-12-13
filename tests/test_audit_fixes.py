@@ -52,7 +52,8 @@ def test_02_auto_lines_total_gt_auto_limit_blocks_autonomous_execution():
     assert not at.exception
     at.selectbox(key="selected_plan_name").set_value("Dengeli (önerilen)").run()
     assert any(b.key == "ybs_batch_auto" for b in at.button)
-    at.sidebar.button[2].click().run()  # TEST-1C: 30.000 $
+    test1c = next(o for o in at.selectbox(key="scenario_selector").options if "TEST-1C" in o)
+    at.selectbox(key="scenario_selector").set_value(test1c).run()  # TEST-1C: 30.000 $
     assert not any(b.key == "ybs_batch_auto" for b in at.button)
 
 
@@ -60,8 +61,8 @@ def test_03_supplier_slider_uses_scenario_state_not_base():
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     at.sidebar.radio(key="dataset_mode").set_value("Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)").run()
-    at.sidebar.selectbox(key="syn_scen_cat").set_value("Kapasite Düşüşü").run()
-    at.sidebar.button[0].click().run()  # SYN-SCEN-027
+    at.selectbox(key="syn_scen_cat").set_value("Kapasite Düşüşü").run()
+    at.button(key="btn_apply_syn_scen").click().run()  # SYN-SCEN-027
 
     def sup12_qty(app_obj) -> int:
         for df_el in app_obj.dataframe:
@@ -118,9 +119,9 @@ def test_05_economic_caption_is_conditional_not_hardcoded():
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     at.sidebar.radio(key="dataset_mode").set_value("Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)").run()
-    at.sidebar.selectbox(key="syn_scen_cat").set_value(target_scen["category"]).run()
-    at.sidebar.text_input(key="syn_scen_q").set_value(target_scen["id"]).run()
-    at.sidebar.button[0].click().run()
+    at.selectbox(key="syn_scen_cat").set_value(target_scen["category"]).run()
+    at.text_input(key="syn_scen_q").set_value(target_scen["id"]).run()
+    at.button(key="btn_apply_syn_scen").click().run()
     assert not at.exception
     misleading = "14 günlük gerçek tükenme cezası ve karşılanamayan adedi daha düşüktür"
     assert not any(misleading in c.value for c in at.caption), "Ceza yüksekken yanlış sabit açıklama gösterilmemeli"

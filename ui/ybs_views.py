@@ -15,10 +15,11 @@ from engine.insights import effective_lines
 from engine.kpi import baseline_unit_costs, compute_kpis, no_action_penalty_usd
 from engine.loader import SYNTHETIC_NOTICE, is_synthetic_dataset
 from engine.ybs_rules import YbsRules, resolve_ybs_rules
+from ui.charts import stock_life_chart
 from ui.decision_views import active_audit_log_view
+from ui.theme import tag_html
 
 _ICON = {Level.AUTO: "🟢", Level.MANAGER: "🟡", Level.CRISIS: "🔴"}
-_STATUS_COLOR = {"KRİTİK": "#d62728", "UYARI": "#ff7f0e", "NORMAL": "#2ca02c"}
 PLAN_GATE_TARGET = "PLAN_KAPISI"
 
 
@@ -58,49 +59,67 @@ def select_most_critical_components(state: dict[str, Any], top_n: int = 10) -> l
 
 
 def _stock_life_chart(state: dict[str, Any], r: YbsRules, top_n: int = 10) -> go.Figure:
-    total_count = len(state.get("components", []))
-    comps = select_most_critical_components(state, top_n=top_n)
-    labels = [f"{c['id']} ({c['criticality_level']})" for c in comps]
-    values = [round(c["current_stock"] / max(c["daily_consumption"], 1e-9), 2) for c in comps]
-    colors = [_STATUS_COLOR[component_status(v, r)] for v in values]
+    return stock_life_chart(state, r, top_n=top_n)
 
-    fig = go.Figure(
-        go.Bar(
-            x=values,
-            y=labels,
-            orientation="h",
-            marker_color=colors,
-            text=[f"{v:.1f} gün" for v in values],
-            textposition="outside",
+
+def render_kpi_cards(
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    r: YbsRules,
+    gov: dict[str, Any],
+    active_log: AuditLog,
+    *,
+    include_transit: bool = False,
+) -> None:
+    """5 ölçülebilir KPI kartını (hedef rozeti yeşil/kırmızı/mavi) ve acil maliyet sapması açıklamasını çizer."""
+    kpis = compute_kpis(plan, state, active_log, r, gov_result=gov)
+    k_cols = st.columns(len(kpis))
+    for col, k in zip(k_cols, kpis):
+        val_txt = "—" if k.value is None else (
+            f"%{k.value:.1f}" if k.unit == "%" else f"{k.value:.1f} {k.unit}"
         )
+        tone = "in" if k.ok is None else ("ok" if k.ok else "er")
+        badge_txt = f"Hedef: {k.target}" if k.ok is not None else f"{k.target}"
+        with col:
+            with st.container(border=True):
+                st.metric(
+                    k.name,
+                    val_txt,
+                    help=f"Formül: {k.formula}",
+                )
+                st.markdown(tag_html(badge_txt, tone), unsafe_allow_html=True)
+                st.caption(f"Kaynak: {k.source}")
+
+    # Acil Maliyet Sapması takas açıklaması (KPI ve tradeoff ile tutarlı: mal + sabit nakliye)
+    base_costs = baseline_unit_costs(state)
+    goods_total = sum(item.get("goods_amount", item["amount"]) for item in gov["lines"])
+    shipping_total = sum(item.get("shipping_share", 0.0) for item in gov["lines"])
+    if shipping_total <= 1e-9 and "shipping" in plan:
+        shipping_total = float(plan["shipping"])
+    plan_total_cost = goods_total + shipping_total
+    base_total = sum(
+        item["qty"] * base_costs.get(item["component"], item["unit_cost"])
+        for item in gov["lines"]
     )
-    fig.add_vline(
-        x=r.critical_dos,
-        line_dash="dash",
-        line_color="#d62728",
-        annotation_text=f"Kritik <= {r.critical_dos:g} gün",
-        annotation_position="top right",
+    premium = max(0.0, plan_total_cost - base_total)
+    raw_penalty = no_action_penalty_usd(state, include_transit=include_transit)
+    plan_penalty = float(plan.get("penalty_total", 0.0))
+    prevented = max(0.0, raw_penalty - plan_penalty)
+    affected_sups = state.get("disruption_event", {}).get("affected_supplier_ids") or []
+    affected_txt = " / ".join(affected_sups) if affected_sups else "birincil tedarikçiler"
+    st.info(
+        f"**Acil Maliyet Sapması Açıklaması:** Baz maliyet, kesintiye uğrayan birincil "
+        f"tedarikçilerin ({affected_txt}) normal birim fiyatıdır ({usd(base_total)}). "
+        f"Alternatif rotalara geçiş (mal {usd(goods_total)} + sabit nakliye {usd(shipping_total)} = {usd(plan_total_cost)}) "
+        f"+{usd(premium)} ek acil tedarik maliyeti oluşturur; "
+        f"bunun karşılığında müdahalesiz senaryodaki **{usd(raw_penalty)}** 14 günlük stok tükenme cezası "
+        f"**{usd(plan_penalty)}** seviyesine indirilir (**{usd(prevented)}** ceza önlendi)."
     )
-    fig.add_vline(
-        x=r.warning_dos,
-        line_dash="dot",
-        line_color="#ff7f0e",
-        annotation_text=f"Uyarı < {r.warning_dos:g} gün",
-        annotation_position="bottom right",
-    )
-    title = (
-        f"En Kritik İlk {len(comps)} Bileşen (Toplam {total_count}) — Stok Ömrü ve R-06 Eşikleri"
-        if total_count > len(comps)
-        else "Bileşen Stok Ömrü ve R-06 Alarm Eşikleri (Gün)"
-    )
-    fig.update_layout(
-        title=title,
-        xaxis_title="Stok Ömrü (Gün)",
-        yaxis={"autorange": "reversed"},
-        height=max(300, 32 * len(comps) + 90),
-        margin={"l": 20, "r": 45, "t": 45, "b": 35},
-    )
-    return fig
+
+
+def render_stock_life_section(state: dict[str, Any], r: YbsRules, *, top_n: int = 10) -> None:
+    """R-06 stok ömrü grafiğini doğrudan (expander dışında) çizer."""
+    st.plotly_chart(_stock_life_chart(state, r, top_n=top_n), width="stretch", key="stock_life_r06")
 
 
 def _detect_param_changes(
@@ -246,9 +265,9 @@ def render_ybs_dashboard(
     base_rules: dict[str, Any] | None = None,
     is_synthetic: bool | None = None,
 ) -> None:
-    """YBS stok ömrü grafiği (ilk 10 kritik), canlı jüri özeti, 5 KPI, yetki kuyruğu ve denetim izi."""
+    """YBS canlı jüri özeti, iki katmanlı yetki kuyruğu, HITL aksiyonları ve denetim izi."""
     st.divider()
-    st.subheader("YBS Yönetişim, Canlı Jüri Özeti, KPI Kartı ve Denetim İzi")
+    st.subheader("YBS Yönetişim, Canlı Jüri Özeti ve Denetim İzi")
 
     synth_flag = is_synthetic_dataset(state) if is_synthetic is None else bool(is_synthetic)
     if synth_flag:
@@ -265,60 +284,11 @@ def render_ybs_dashboard(
     epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
     log.epoch_idx = epoch_idx
     active_log = active_audit_log_view(log, epoch_idx)
-    kpis = compute_kpis(plan, state, active_log, r, gov_result=gov)
 
     # 1. Canlı Jüri Q&A Yanıt Paneli
     _render_live_jury_summary(plan, gov, state, rules, baseline_plan, base_state, base_rules)
 
-    # 2. R-06 Stok Ömrü Grafiği (darboğaz tablosuyla dikey tekrarı azaltmak için açılır blokta)
-    with st.expander("R-06 Stok Ömrü Grafiği (En Kritik İlk 10 Bileşen)", expanded=False):
-        st.plotly_chart(_stock_life_chart(state, r, top_n=10), width="stretch")
-
-    # 3. 5 Ölçülebilir KPI Kartı (formüller araç ipucu olarak gömülü)
-    st.markdown("**Operasyonel ve Yönetsel KPI Kartı (14 Günlük Kısıtlanmamış Hedefe Göre)**")
-    k_cols = st.columns(len(kpis))
-    for col, k in zip(k_cols, kpis):
-        val_txt = "—" if k.value is None else (
-            f"%{k.value:.1f}" if k.unit == "%" else f"{k.value:.1f} {k.unit}"
-        )
-        status = "ℹ️" if k.ok is None else ("✅" if k.ok else "⚠️")
-        with col:
-            st.metric(
-                f"{status} {k.name}",
-                val_txt,
-                f"Hedef: {k.target}",
-                delta_color="off",
-                help=f"Formül: {k.formula}",
-            )
-            st.caption(f"Kaynak: {k.source}")
-
-    # Acil Maliyet Sapması takas açıklaması (KPI ve tradeoff ile tutarlı: mal + sabit nakliye)
-    base_costs = baseline_unit_costs(state)
-    goods_total = sum(item.get("goods_amount", item["amount"]) for item in gov["lines"])
-    shipping_total = sum(item.get("shipping_share", 0.0) for item in gov["lines"])
-    if shipping_total <= 1e-9 and "shipping" in plan:
-        shipping_total = float(plan["shipping"])
-    plan_total_cost = goods_total + shipping_total
-    base_total = sum(
-        item["qty"] * base_costs.get(item["component"], item["unit_cost"])
-        for item in gov["lines"]
-    )
-    premium = max(0.0, plan_total_cost - base_total)
-    raw_penalty = no_action_penalty_usd(state, include_transit=include_transit)
-    plan_penalty = float(plan.get("penalty_total", 0.0))
-    prevented = max(0.0, raw_penalty - plan_penalty)
-    affected_sups = state.get("disruption_event", {}).get("affected_supplier_ids") or []
-    affected_txt = " / ".join(affected_sups) if affected_sups else "birincil tedarikçiler"
-    st.info(
-        f"**Acil Maliyet Sapması Açıklaması:** Baz maliyet, kesintiye uğrayan birincil "
-        f"tedarikçilerin ({affected_txt}) normal birim fiyatıdır ({usd(base_total)}). "
-        f"Alternatif rotalara geçiş (mal {usd(goods_total)} + sabit nakliye {usd(shipping_total)} = {usd(plan_total_cost)}) "
-        f"+{usd(premium)} ek acil tedarik maliyeti oluşturur; "
-        f"bunun karşılığında müdahalesiz senaryodaki **{usd(raw_penalty)}** 14 günlük stok tükenme cezası "
-        f"**{usd(plan_penalty)}** seviyesine indirilir (**{usd(prevented)}** ceza önlendi)."
-    )
-
-    # 4. İki Katmanlı Yetki Özeti (Plan Kapısı P-00..P-05 + Satır Kuyruğu S-00..S-08)
+    # 2. İki Katmanlı Yetki Özeti (Plan Kapısı P-00..P-05 + Satır Kuyruğu S-00..S-08)
     st.markdown("**İki Katmanlı Yetki Özeti (`P-00..P-05`, Satır `S-00..S-05` ve Kümülatif `S-06..S-08`)**")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric(

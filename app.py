@@ -1,3 +1,4 @@
+import html
 import sys
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from engine.whatif import PRESETS, apply_scenario_changes
 from engine.workflow import ApprovalWorkflow
 from engine.ybs_rules import resolve_ybs_rules
 from ui.backup_plan_view import render_backup_plan_panel
+from ui.charts import budget_utilization_chart, total_loss_comparison_chart
 from ui.crisis_memory_view import render_crisis_memory_panel
 from ui.decision_views import (
     active_audit_log_view,
@@ -42,11 +44,20 @@ from ui.hsd_views import (
     render_projection,
 )
 from ui.process_views import render_process_transformation
-from ui.ybs_views import _get_audit_log, _sim_now, render_ybs_dashboard
+from ui.summary import render_summary_strip
+from ui.theme import inject_css, render_brand_html, tag_html
+from ui.ybs_views import (
+    _get_audit_log,
+    _sim_now,
+    render_kpi_cards,
+    render_stock_life_section,
+    render_ybs_dashboard,
+)
 
 ICON = {0: "🟢", 1: "🟡", 2: "🔴"}
 ORIG_LABEL = "Orijinal Veri (5 bileşen, 6 tedarikçi)"
 SYNTH_LABEL = "Sentetik Veri (40 bileşen, 20 tedarikçi, 60 senaryo)"
+DEFAULT_SCENARIO_LABEL = "Başlangıç krizi (varsayılan)"
 RESET_PREFIXES = ("rule_", "delay_", "edit_comp_", "edit_sup_", "ds_")
 
 
@@ -78,6 +89,7 @@ def reset_all(
             "active_scenario_id",
             "active_scenario_changes",
             "active_scenario_meta",
+            "scenario_selector",
             "include_transit",
             "filter_comp_q",
             "filter_sup_q",
@@ -100,6 +112,11 @@ def reset_all(
 
 
 def _mark_manual_plan_selection() -> None:
+    st.session_state["plan_selection_manual"] = True
+
+
+def _select_plan_from_card(plan_name: str) -> None:
+    st.session_state["selected_plan_name"] = plan_name
     st.session_state["plan_selection_manual"] = True
 
 
@@ -130,6 +147,7 @@ def apply_preset(name, target_rules: dict, target_delay: int):
         st.session_state[f"rule_{k}"] = v
     st.session_state["cap_over"] = p.get("cap", {})
     st.session_state["active_preset"] = name
+    st.session_state["scenario_selector"] = name
 
 
 def apply_synthetic_scenario(scenario: dict, target_state: dict, target_rules: dict, target_delay: int):
@@ -146,6 +164,15 @@ def apply_synthetic_scenario(scenario: dict, target_state: dict, target_rules: d
 
 def clear_preset(target_rules: dict, target_delay: int):
     reset_all(target_rules=target_rules, target_delay=target_delay)
+    st.session_state["scenario_selector"] = DEFAULT_SCENARIO_LABEL
+
+
+def _on_scenario_selector_change(target_rules: dict, target_delay: int) -> None:
+    chosen = st.session_state.get("scenario_selector", DEFAULT_SCENARIO_LABEL)
+    if chosen == DEFAULT_SCENARIO_LABEL or chosen not in PRESETS:
+        clear_preset(target_rules, target_delay)
+    else:
+        apply_preset(chosen, target_rules, target_delay)
 
 
 def _sync_auto_le_manager_limit(default_mgr_limit: int) -> None:
@@ -187,8 +214,7 @@ def w_number(label, lo, hi, default, key, **kw):
 
 
 st.set_page_config(page_title="AUTODEFENSE - Senaryo 1", layout="wide")
-st.title("Kriz Anında Otonom Tedarik Karar Sistemi")
-crisis_banner_slot = st.empty()
+inject_css()
 
 sb = st.sidebar
 sb.header("Veri Kaynağı")
@@ -207,60 +233,104 @@ base_rules = load_rules(base)
 base_delay_default = int(base.get("disruption_event", {}).get("expected_delay_days", 12))
 is_synth = is_synthetic_dataset(base)
 
-if is_synth:
-    st.warning(SYNTHETIC_NOTICE)
-
 state = clone(base)
 rules = dict(base_rules)
 
-# 1. Senaryo / Stres testi seçimi
-sb.header("Stres Testleri & Senaryolar")
-if not use_synthetic:
-    for name in PRESETS:
-        sb.button(name, on_click=apply_preset, args=(name, base_rules, base_delay_default), width="stretch")
-    sb.button("Sıfırla (başlangıç krizi)", on_click=clear_preset, args=(base_rules, base_delay_default), width="stretch")
-else:
-    all_scenarios = load_scenarios(SYNTHETIC_SCENARIOS_PATH)
-    cats = ["Tümü"] + sorted({sc["category"] for sc in all_scenarios})
-    cat_filter = sb.selectbox("Senaryo kategorisi", cats, key="syn_scen_cat")
-    scen_query = sb.text_input("Senaryo ara", "", key="syn_scen_q", placeholder="ID veya anahtar kelime...")
-    filtered_scens = [
-        sc
-        for sc in all_scenarios
-        if (cat_filter == "Tümü" or sc["category"] == cat_filter)
-        and (
-            not scen_query.strip()
-            or scen_query.strip().lower() in f"{sc['id']} {sc['name']} {sc['category']}".lower()
-        )
-    ]
-    sb.caption(f"Eşleşen senaryo: {len(filtered_scens)} / {len(all_scenarios)}")
-    if filtered_scens:
-        labels = [f"{sc['id']} — {sc['name']}" for sc in filtered_scens]
-        sel_idx = sb.selectbox("Senaryo seç", range(len(labels)), format_func=lambda i: labels[i], key="syn_scen_sel")
-        chosen_scen = filtered_scens[sel_idx]
-        c_btn1, c_btn2 = sb.columns(2)
-        c_btn1.button(
-            "Senaryoyu Uygula",
-            on_click=apply_synthetic_scenario,
-            args=(chosen_scen, base, base_rules, base_delay_default),
-            width="stretch",
-        )
-        c_btn2.button("Sıfırla", on_click=clear_preset, args=(base_rules, base_delay_default), width="stretch")
-    else:
-        sb.info("Aramaya uygun senaryo bulunamadı.")
-        sb.button("Sıfırla", on_click=clear_preset, args=(base_rules, base_delay_default), width="stretch")
+# 1. Lacivert üst başlık (solda AUTODEFENSE, sağda Senaryo ve Seçili plan seçicileri)
+with st.container(key="ad_top"):
+    top_brand_col, top_scen_col, top_plan_col = st.columns([2.4, 2.3, 1.7], vertical_alignment="center")
+    top_brand_col.markdown(render_brand_html(), unsafe_allow_html=True)
+    plan_picker_slot = top_plan_col.empty()
 
-if st.session_state.get("active_preset"):
-    sb.info("Aktif test: " + st.session_state["active_preset"])
-    meta = st.session_state.get("active_scenario_meta")
-    if meta and meta.get("expected_behavior"):
-        sb.caption("Beklenen davranış: " + meta["expected_behavior"])
+    if not use_synthetic:
+        scen_options = [DEFAULT_SCENARIO_LABEL, *PRESETS.keys()]
+        if st.session_state.get("scenario_selector") not in scen_options:
+            st.session_state["scenario_selector"] = (
+                st.session_state["active_preset"]
+                if st.session_state.get("active_preset") in PRESETS
+                else DEFAULT_SCENARIO_LABEL
+            )
+        top_scen_col.selectbox(
+            "Senaryo",
+            scen_options,
+            key="scenario_selector",
+            on_change=_on_scenario_selector_change,
+            args=(base_rules, base_delay_default),
+        )
+    else:
+        syn_scen_slot = top_scen_col.empty()
+        all_scenarios = load_scenarios(SYNTHETIC_SCENARIOS_PATH)
+        cats = ["Tümü"] + sorted({sc["category"] for sc in all_scenarios})
+        sf_cat, sf_q, sf_apply, sf_reset = st.columns([1.6, 1.8, 1.0, 0.8], vertical_alignment="bottom")
+        cat_filter = sf_cat.selectbox("Senaryo kategorisi", cats, key="syn_scen_cat")
+        scen_query = sf_q.text_input(
+            "Senaryo ara", "", key="syn_scen_q", placeholder="ID veya anahtar kelime..."
+        )
+        filtered_scens = [
+            sc
+            for sc in all_scenarios
+            if (cat_filter == "Tümü" or sc["category"] == cat_filter)
+            and (
+                not scen_query.strip()
+                or scen_query.strip().lower() in f"{sc['id']} {sc['name']} {sc['category']}".lower()
+            )
+        ]
+        if filtered_scens:
+            if int(st.session_state.get("syn_scen_sel", 0)) >= len(filtered_scens):
+                st.session_state["syn_scen_sel"] = 0
+            labels = [f"{sc['id']} — {sc['name']}" for sc in filtered_scens]
+            sel_idx = syn_scen_slot.selectbox(
+                "Senaryo",
+                range(len(labels)),
+                format_func=lambda i: labels[i],
+                key="syn_scen_sel",
+            )
+            chosen_scen = filtered_scens[sel_idx]
+            sf_apply.button(
+                "Senaryoyu Uygula",
+                on_click=apply_synthetic_scenario,
+                args=(chosen_scen, base, base_rules, base_delay_default),
+                width="stretch",
+                key="btn_apply_syn_scen",
+            )
+            sf_reset.button(
+                "Sıfırla",
+                on_click=clear_preset,
+                args=(base_rules, base_delay_default),
+                width="stretch",
+                key="btn_clear_syn_scen",
+            )
+        else:
+            syn_scen_slot.caption("Aramaya uygun senaryo bulunamadı.")
+            sf_apply.button("Senaryoyu Uygula", disabled=True, width="stretch", key="btn_apply_syn_scen")
+            sf_reset.button(
+                "Sıfırla",
+                on_click=clear_preset,
+                args=(base_rules, base_delay_default),
+                width="stretch",
+                key="btn_clear_syn_scen",
+            )
+        st.caption(f"Eşleşen senaryo: {len(filtered_scens)} / {len(all_scenarios)}")
+
+    if st.session_state.get("active_preset"):
+        meta = st.session_state.get("active_scenario_meta")
+        extra = f" · Beklenen davranış: {meta['expected_behavior']}" if meta and meta.get("expected_behavior") else ""
+        st.caption(f"Aktif test: {st.session_state['active_preset']}{extra}")
+
+# Sabit üst özet şeridi ve kriz bandı yer tutucuları (hesaplama sonrası doldurulur)
+with st.container(key="ad_strip"):
+    summary_strip_slot = st.empty()
+
+crisis_banner_slot = st.empty()
+
+if is_synth:
+    st.warning(SYNTHETIC_NOTICE)
 
 # Aktif sentetik senaryo değişikliklerini uygula
 if st.session_state.get("active_scenario_changes"):
     apply_scenario_changes(state, rules, st.session_state["active_scenario_changes"])
 
-# 2. What-If kontrolleri (ölçeklenebilir: seçilen tek bileşen + tek tedarikçi)
+# 2. Kenar çubuğu What-If kontrolleri (ölçeklenebilir: seçilen tek bileşen + tek tedarikçi)
 sb.header("What-If parametreleri (Canlı Jüri Q&A)")
 include_transit = sb.checkbox("Yoldaki sevkiyatı hesaba kat (varış ≤ hedef gün)", value=False, key="include_transit")
 cur_delay_default = int(state.get("disruption_event", {}).get("expected_delay_days", 12))
@@ -540,6 +610,9 @@ with sb.expander("Yetki kuralları (YBS)", expanded=True):
         ),
     )
 
+# ------------------------------------------------------------------
+# ÇEKİRDEK HESAPLAMALAR (Sekmelerin dışında, mevcut sırayla)
+# ------------------------------------------------------------------
 try:
     r_obj = resolve_ybs_rules(rules, state)
 except ValueError as err:
@@ -547,157 +620,14 @@ except ValueError as err:
     st.stop()
 
 baseline = {p["name"]: p for p in build_all_plans(clone(base), dict(base_rules), include_transit)}
-
-# 3. Darboğaz uyarıları + filtrelenebilir ve aranabilir darboğaz tablosu
 rows = enrich_components(state, rules, base_state=base)
-st.subheader(f"Darboğaz tespiti ve stok tükenme riski ({len(rows)} bileşen)")
-st.caption(
-    f"Stok ömrü (R-06) = mevcut stok / günlük tüketim: "
-    f"≤ {r_obj.critical_dos:g} gün KRİTİK, < {r_obj.warning_dos:g} gün UYARI, ≥ {r_obj.warning_dos:g} gün NORMAL."
-)
-render_bottleneck_alerts(rows)
-f_col1, f_col2, f_col3, f_col4 = st.columns([2, 1.5, 1.5, 1.2])
-q_comp = f_col1.text_input("Bileşen ara (ID / Ad / Kategori)", "", key="filter_comp_q")
-f_status = f_col2.multiselect("Durum", ["KRİTİK", "UYARI", "NORMAL"], default=["KRİTİK", "UYARI", "NORMAL"])
-all_crits = sorted({r["Kritiklik"] for r in rows})
-f_crit = f_col3.multiselect("Kritiklik", all_crits, default=all_crits)
-f_src = f_col4.selectbox("Kaynak", ["Tümü", "Orijinal", "Sentetik"], index=0) if is_synth else "Tümü"
-
-df_rows = pd.DataFrame(rows)
-if q_comp.strip():
-    ql = q_comp.strip().lower()
-    df_rows = df_rows[
-        df_rows["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
-        | df_rows["Ad"].str.lower().str.contains(ql, regex=False, na=False)
-        | df_rows["Kategori"].str.lower().str.contains(ql, regex=False, na=False)
-    ]
-if f_status:
-    df_rows = df_rows[df_rows["Durum"].isin(f_status)]
-if f_crit:
-    df_rows = df_rows[df_rows["Kritiklik"].isin(f_crit)]
-if f_src != "Tümü":
-    df_rows = df_rows[df_rows["Kaynak"] == f_src]
-st.dataframe(df_rows, width="stretch")
-
-with st.expander(f"Tedarikçi havuzu ({len(state['suppliers'])} tedarikçi — aranabilir / filtrelenebilir)"):
-    sf1, sf2, sf3 = st.columns([2, 1.5, 1.5])
-    q_sup = sf1.text_input("Tedarikçi ara (ID / Ad / Bölge)", "", key="filter_sup_q")
-    f_modes = sf2.multiselect("Taşıma modu", ["AIR", "ROAD", "MULTIMODAL", "SEA"], default=["AIR", "ROAD", "MULTIMODAL", "SEA"])
-    f_sup_status = sf3.multiselect("Tedarikçi durumu", ["ACTIVE", "DISRUPTED"], default=["ACTIVE", "DISRUPTED"])
-    sup_df = pd.DataFrame(
-        [
-            {
-                "Tedarikçi": s["id"],
-                "Ad": s["name"],
-                "Bölge": s["region"],
-                "Mod": s["route_mode"],
-                "Durum": s["status"],
-                "Teslim (gün)": s["lead_time_days"],
-                "Güvenilirlik": s["reliability_score"],
-                "Rota Riski": s["route_disruption_risk"],
-                "Sabit Nakliye ($)": s["fixed_shipping_cost_usd"],
-                "Yetkinlik Sayısı": len(s["capabilities"]),
-                "Kaynak": "Sentetik" if s.get("is_synthetic") else "Orijinal",
-            }
-            for s in state["suppliers"]
-        ]
-    )
-    if q_sup.strip():
-        ql = q_sup.strip().lower()
-        sup_df = sup_df[
-            sup_df["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
-            | sup_df["Ad"].str.lower().str.contains(ql, regex=False, na=False)
-            | sup_df["Bölge"].str.lower().str.contains(ql, regex=False, na=False)
-        ]
-    if f_modes:
-        sup_df = sup_df[sup_df["Mod"].isin(f_modes)]
-    if f_sup_status:
-        sup_df = sup_df[sup_df["Durum"].isin(f_sup_status)]
-    st.dataframe(sup_df, width="stretch")
-
-# 4. 3 Plan karşılaştırması
 plans = build_all_plans(state, rules, include_transit)
-
-st.subheader("Plan karşılaştırması (14 günlük kısıtlanmamış hedefe göre)")
-cols = st.columns(len(plans))
-for col, p in zip(cols, plans):
-    a = p["authority"]
-    disp = p.get("display_name", plan_display_name(p["name"]))
-    title = f"### ⭐ {disp} (Önerilen)" if p.get("is_recommended") else f"### {disp}"
-    with col:
-        st.markdown(title)
-        st.markdown(f"**{ICON[a['level']]} {a['label']}**")
-        st.metric(
-            "14G tahmini toplam kayıp ($)",
-            f"{p['total_loss']:,.0f}",
-            help=(
-                "14 günlük model tahmini: bütçe içi harcama + 14G tükenme cezası. "
-                "Eylemsizlik analizindeki net fayda baz mal bedelini düşerek hesaplanır."
-            ),
-        )
-        if p.get("is_recommended") and p.get("recommendation_reason"):
-            st.success(p["recommendation_reason"])
-        st.metric(
-            "Bütçe içi harcama ($)",
-            f"{p['spend']:,.0f}",
-            help=(
-                f"Mal bedeli + tedarikçi başına tek kez sabit nakliye (acil bütçe tavanı: "
-                f"{usd(r_obj.total_budget)}). Etkin maliyet skorlamasında gecikme cezası payı da dikkate alınır."
-            ),
-        )
-        st.caption(
-            f"14G tam maliyet: **{p['unconstrained_spend']:,.0f} $** · "
-            f"Kapsama: **{p['total_coverage_days']}/{p['total_target_days']} gün**"
-        )
-        st.metric("14G tükenme cezası ($)", f"{p['penalty_total']:,.0f}")
-        st.metric("En geç varış (gün)", p["max_arrival"])
-        st.metric(
-            "Ağırlıklı rota riski",
-            f"{p['risk']:.2f}",
-            help=(
-                f"Tedarikçi harcama ağırlıklı rota kesinti riski (S-04 otonom eşik: "
-                f"{r_obj.max_risk_auto:.2f}, S-02 kriz eşiği: {r_obj.max_risk_manager:.2f})."
-            ),
-        )
-        st.metric("14G karşılanamayan (adet)", p["unmet_total"])
 
 plan_by_name = {pl["name"]: pl for pl in plans}
 rec_plan = next((pl for pl in plans if pl.get("is_recommended")), plans[0])
-econ_p = plan_by_name.get("En Ekonomik")
-bal_p = plan_by_name.get("Dengeli (önerilen)")
-if econ_p and bal_p:
-    rec_disp = rec_plan.get("display_name", plan_display_name(rec_plan["name"]))
-    if (
-        econ_p["unconstrained_spend"] < bal_p["unconstrained_spend"]
-        and econ_p["penalty_total"] <= bal_p["penalty_total"]
-        and econ_p["unmet_total"] <= bal_p["unmet_total"]
-    ):
-        st.caption(
-            f"Not: 'En Ekonomik' plan 14G tam maliyette daha ucuz olduğu için "
-            f"({econ_p['unconstrained_spend']:,.0f} $ vs {bal_p['unconstrained_spend']:,.0f} $) "
-            f"aynı bütçe tavanında daha fazla gün/adet kapsar; bu senaryoda 14G tahmini toplam kaybı "
-            f"({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) daha düşüktür."
-        )
-    elif econ_p["penalty_total"] > bal_p["penalty_total"] or econ_p["unmet_total"] > bal_p["unmet_total"]:
-        if rec_plan["name"] == "En Ekonomik":
-            st.caption(
-                f"Not: Bu senaryoda 'En Ekonomik' planın 14G cezası ({econ_p['penalty_total']:,.0f} $) "
-                f"'Dengeli' plandan ({bal_p['penalty_total']:,.0f} $) yüksek olsa da daha düşük tedarik harcaması "
-                f"sayesinde 14G tahmini toplam kaybı ({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) "
-                f"daha düşüktür ve önerilen plandır."
-            )
-        else:
-            st.caption(
-                f"Not: Bu senaryoda 'En Ekonomik' plan sıralamada gecikme cezasını hariç tuttuğu için "
-                f"14G cezası ({econ_p['penalty_total']:,.0f} $) ve 14G tahmini toplam kaybı "
-                f"({econ_p['total_loss']:,.0f} $) daha yüksek çıkmaktadır; bu nedenle '{rec_disp}' planı "
-                f"({rec_plan['total_loss']:,.0f} $) önerilmektedir."
-            )
-
-render_crisis_memory_panel(state, rules, is_synthetic=is_synth)
-
-names = [p["name"] for p in plans]
+names = [pl["name"] for pl in plans]
 recommended_name = rec_plan["name"]
+
 has_active_work = bool(
     st.session_state.get("ds_approved_keys")
     or (
@@ -723,8 +653,8 @@ else:
         st.session_state["selected_plan_name"] = recommended_name
         st.session_state["plan_selection_auto_value"] = recommended_name
 
-choice = st.selectbox(
-    "Ayrıntısı görülecek plan",
+choice = plan_picker_slot.selectbox(
+    "Seçili plan",
     names,
     key="selected_plan_name",
     on_change=_mark_manual_plan_selection,
@@ -782,8 +712,32 @@ b = baseline[choice]
 a = p["authority"]
 cur_gov = evaluate_plan_governance(p, state, r_obj)
 base_gov = evaluate_plan_governance(b, base, base_rules)
+active_disp = p.get("display_name", plan_display_name(choice))
+critical_count = sum(1 for r in rows if r["Durum"] == "KRİTİK")
 
-# Tek satırlık kriz özet şeridi (sayfanın en üstünde kriz bağlamı + net etki + sıradaki aksiyon)
+# SLA denetimini YBS Denetim İzi ve KPI çizimlerinden önce çalıştır (1-rerun gecikmesini önler)
+audit_log_shared = _get_audit_log(state, r_obj)
+wf_sig = compute_plan_signature(p, state.get("scenario_id"), r_obj, include_transit)
+if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
+    st.session_state["ds_wf_sig"] = wf_sig
+    st.session_state["ds_workflow"] = ApprovalWorkflow(p, state, r_obj, clock=_sim_now)
+wf_shared: ApprovalWorkflow = st.session_state["ds_workflow"]
+audit_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
+audit_log_shared.epoch_idx = audit_epoch_idx
+active_log_shared = active_audit_log_view(audit_log_shared, audit_epoch_idx)
+wf_shared.sync_from_audit_log(active_log_shared)
+sla_snaps_shared = wf_shared.check_slas(audit_log=audit_log_shared)
+
+# Sabit üst özet şeridini doldur
+render_summary_strip(
+    plan_name=active_disp,
+    gov=cur_gov,
+    plan=p,
+    critical_count=critical_count,
+    slot=summary_strip_slot,
+)
+
+# Tek satırlık kriz özet bandı (şeridin altında)
 ev = state.get("disruption_event") or {}
 ev_id = ev.get("event_id", "DIS-PORT-01")
 ev_desc = ev.get("description") or f"{ev.get('expected_delay_days', delay_days)} günlük tedarik kesintisi"
@@ -805,7 +759,7 @@ if session.history:
     ob1, ob2 = st.columns([4, 1])
     ob1.info(
         f"Aktif plan üzerinde **{len(session.history)}** adet kapalı döngü override / kısmi yeniden planlama "
-        "uygulandı (yukarıdaki 3 kart motorun baz planlarını, aşağıdaki tüm tablolar, grafikler ve KPI'lar güncel aktif planı gösterir)."
+        "uygulandı (Planlar ve baz grafikler motorun baz planlarını, diğer tablolar, grafikler ve KPI'lar güncel aktif planı gösterir)."
     )
     if ob2.button("Motor Planına Dön", key="ds_reset_to_engine"):
         cur_audit_log = st.session_state.get("ybs_audit_log")
@@ -821,152 +775,385 @@ if session.history:
         st.session_state.pop("ds_wf_sig", None)
         st.rerun()
 
-active_disp = p.get("display_name", plan_display_name(choice))
-st.subheader(f"{active_disp} — karar ve gerekçe")
-msg = f'{ICON[int(cur_gov["plan_level"])]} **{cur_gov["plan_label"]}** | Onay mercii: {cur_gov["plan_owner"]} (SLA ≤ {cur_gov["plan_sla_min"]} dk)'
-(st.success if cur_gov["plan_level"] == 0 else st.warning if cur_gov["plan_level"] == 1 else st.error)(msg)
-for r_txt in cur_gov["plan_reasons"]:
-    st.write("• " + r_txt)
-
-if include_transit and p.get("pre_transit_stockout_total", 0) > 0:
-    gaps = [
-        f'{c["id"]}: {c["pre_transit_stockout_days"]:.2f} gün'
-        for c in p["components"]
-        if c.get("pre_transit_stockout_days", 0) > 0
-    ]
-    st.warning("Yoldaki geciken sevkiyat ulaşmadan önce stok boşluğu oluşuyor: " + ", ".join(gaps))
-
-eff_cur = effective_lines(cur_gov, r_obj.auto_limit)
-eff_counts = {lvl: sum(1 for x in eff_cur if int(x["effective_level"]) == lvl) for lvl in (0, 1, 2)}
-st.caption(
-    f"Etkin sipariş dağılımı: {eff_counts[0]} otonom, {eff_counts[1]} yönetici onayı, {eff_counts[2]} kriz masası "
-    "(satır bazlı kural ve onay işlemleri aşağıdaki tek YBS Onay Kuyruğu'ndadır)."
-)
-
-if p["reductions"]:
-    with st.expander(f"Bütçe tavanı nedeniyle kapsaması kısılan bileşenler ({len(p['reductions'])} adet)"):
-        st.write("; ".join(p["reductions"]))
-
-st.markdown("**Tedarik tahsisi (bölünmüş sipariş dahil)**")
-if p["lines"]:
-    q_alloc = st.text_input("Tahsis tablosunda ara (Bileşen / Tedarikçi / Mod)", "", key="filter_alloc_q")
-    df_alloc = pd.DataFrame(p["lines"]).rename(
-        columns={
-            "component": "Bileşen",
-            "supplier": "Tedarikçi",
-            "status": "Durum",
-            "mode": "Mod",
-            "qty": "Adet",
-            "unit_cost": "Birim maliyet ($)",
-            "arrival": "Varış (gün)",
-            "score": "Skor (düşük iyi)",
-            "p_cost": "Maliyet payı",
-            "p_time": "Süre payı",
-            "p_risk": "Risk payı",
-        }
-    )
-    if q_alloc.strip():
-        ql = q_alloc.strip().lower()
-        df_alloc = df_alloc[
-            df_alloc["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
-            | df_alloc["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
-            | df_alloc["Mod"].str.lower().str.contains(ql, regex=False, na=False)
-        ]
-    st.dataframe(df_alloc, width="stretch")
-else:
-    st.warning("Sipariş gerekmiyor veya hiçbir tedarikçi karşılayamıyor.")
-
-st.markdown("**Bileşen bazında sonuç (14 günlük kısıtlanmamış hedefe göre)**")
-comp_df = pd.DataFrame(p["components"]).rename(
-    columns={
-        "id": "Bileşen",
-        "criticality": "Kritiklik",
-        "target_days": "Hedef (gün)",
-        "coverage": "Bütçe kapsaması (gün)",
-        "need_14d": "14G ihtiyaç",
-        "need": "Kısıtlı ihtiyaç",
-        "allocated": "Sipariş edilen",
-        "unmet": "14G karşılanamayan",
-        "stockout_days": "14G tükenme (gün)",
-        "coverage_stockout_days": "Teslimat tükenmesi (gün)",
-        "pre_transit_stockout_days": "Sevkiyat öncesi boşluk (gün)",
-        "penalty": "14G ceza ($)",
-    }
-)
-st.dataframe(comp_df, width="stretch")
-st.download_button(
-    "Plan Bileşen Raporunu CSV İndir",
-    data=plan_report_csv(p, notice=SYNTHETIC_NOTICE if is_synth else None),
-    file_name="autodefense_plan_raporu.csv",
-    mime="text/csv",
-)
 profiles_cfg = _resolve_profiles(rules)
 _, active_use_penalty = profiles_cfg.get(choice, (p["weights"], choice != "En Ekonomik"))
-cost_note = (
-    "gecikme cezası dahil etkin birim maliyettir"
-    if active_use_penalty
-    else "gecikme cezası hariç saf birim maliyettir"
-)
-active_total_loss = float(p.get("total_loss", float(p["spend"]) + float(p["penalty_total"])))
-st.caption(
-    f'Harcama = mal bedeli {p["goods"]:,.0f} $ + sabit nakliye {p["shipping"]:,.0f} $ (tedarikçi başına bir kez). '
-    f'14G tahmini toplam kayıp = harcama ({p["spend"]:,.0f} $) + 14G ceza ({p["penalty_total"]:,.0f} $) = {active_total_loss:,.0f} $. '
-    f'Skor = {p["weights"][0]}×maliyet + {p["weights"][1]}×süre + {p["weights"][2]}×risk '
-    f'(maliyet, {cost_note}).'
-)
 
-st.divider()
-render_alternatives(state, p, p["weights"], active_use_penalty)
-render_backup_plan_panel(p, state, r_obj)
-st.divider()
-render_projection(state, p, include_transit)
-st.divider()
-render_live_impact(
-    p,
-    b,
-    cur_gov,
-    base_gov,
-    r_obj.auto_limit,
-    float(base_rules["auto_limit"]),
-    state=state,
-    base_state=base,
-    rules=rules,
+# ------------------------------------------------------------------
+# 6 SEKME
+# ------------------------------------------------------------------
+tab_ov, tab_pl, tab_al, tab_an, tab_yb, tab_ks = st.tabs(
+    [
+        "Genel Bakış",
+        "Planlar",
+        "Karar ve Tahsis",
+        "Analiz",
+        "Yönetişim (YBS)",
+        "Karar Destek",
+    ]
 )
 
-# SLA denetimini YBS Denetim İzi çizilmeden önce çalıştır (1-rerun gecikmesini önler)
-audit_log_shared = _get_audit_log(state, r_obj)
-wf_sig = compute_plan_signature(p, state.get("scenario_id"), r_obj, include_transit)
-if st.session_state.get("ds_wf_sig") != wf_sig or "ds_workflow" not in st.session_state:
-    st.session_state["ds_wf_sig"] = wf_sig
-    st.session_state["ds_workflow"] = ApprovalWorkflow(p, state, r_obj, clock=_sim_now)
-wf_shared: ApprovalWorkflow = st.session_state["ds_workflow"]
-audit_epoch_idx = int(st.session_state.get("ds_audit_epoch_idx", 0))
-audit_log_shared.epoch_idx = audit_epoch_idx
-wf_shared.sync_from_audit_log(active_audit_log_view(audit_log_shared, audit_epoch_idx))
-sla_snaps_shared = wf_shared.check_slas(audit_log=audit_log_shared)
+# 1. GENEL BAKIŞ
+with tab_ov:
+    render_kpi_cards(
+        p,
+        state,
+        r_obj,
+        cur_gov,
+        active_log_shared,
+        include_transit=include_transit,
+    )
 
-render_help_assistant(state, rules, p, plans, cur_gov)
+    ov_left, ov_right = st.columns([1.35, 1.0])
+    with ov_left:
+        with st.container(border=True):
+            render_stock_life_section(state, r_obj, top_n=10)
+    with ov_right:
+        with st.container(border=True):
+            st.markdown("**Darboğaz uyarıları**")
+            render_bottleneck_alerts(rows)
 
-render_ybs_dashboard(
-    p,
-    state,
-    rules,
-    include_transit=include_transit,
-    baseline_plan=b,
-    base_state=base,
-    base_rules=base_rules,
-    is_synthetic=is_synth,
-)
+    with st.container(border=True):
+        st.subheader(f"Darboğaz tespiti ve stok tükenme riski ({len(rows)} bileşen)")
+        st.caption(
+            f"Stok ömrü (R-06) = mevcut stok / günlük tüketim: "
+            f"≤ {r_obj.critical_dos:g} gün KRİTİK, < {r_obj.warning_dos:g} gün UYARI, ≥ {r_obj.warning_dos:g} gün NORMAL."
+        )
+        f_col1, f_col2, f_col3, f_col4 = st.columns([2, 1.5, 1.5, 1.2])
+        q_comp = f_col1.text_input("Bileşen ara (ID / Ad / Kategori)", "", key="filter_comp_q")
+        f_status = f_col2.multiselect(
+            "Durum", ["KRİTİK", "UYARI", "NORMAL"], default=["KRİTİK", "UYARI", "NORMAL"]
+        )
+        all_crits = sorted({r["Kritiklik"] for r in rows})
+        f_crit = f_col3.multiselect("Kritiklik", all_crits, default=all_crits)
+        f_src = f_col4.selectbox("Kaynak", ["Tümü", "Orijinal", "Sentetik"], index=0) if is_synth else "Tümü"
 
-render_process_transformation(cur_gov, rules, r_obj)
+        df_rows = pd.DataFrame(rows)
+        if q_comp.strip():
+            ql = q_comp.strip().lower()
+            df_rows = df_rows[
+                df_rows["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
+                | df_rows["Ad"].str.lower().str.contains(ql, regex=False, na=False)
+                | df_rows["Kategori"].str.lower().str.contains(ql, regex=False, na=False)
+            ]
+        if f_status:
+            df_rows = df_rows[df_rows["Durum"].isin(f_status)]
+        if f_crit:
+            df_rows = df_rows[df_rows["Kritiklik"].isin(f_crit)]
+        if f_src != "Tümü":
+            df_rows = df_rows[df_rows["Kaynak"] == f_src]
+        st.dataframe(df_rows, width="stretch")
 
-render_decision_support_suite(
-    p,
-    state,
-    rules,
-    include_transit=include_transit,
-    session=session,
-    audit_log=audit_log_shared,
-    workflow=wf_shared,
-    sla_snaps=sla_snaps_shared,
-)
+    with st.expander(f"Tedarikçi havuzu ({len(state['suppliers'])} tedarikçi — aranabilir / filtrelenebilir)"):
+        sf1, sf2, sf3 = st.columns([2, 1.5, 1.5])
+        q_sup = sf1.text_input("Tedarikçi ara (ID / Ad / Bölge)", "", key="filter_sup_q")
+        f_modes = sf2.multiselect(
+            "Taşıma modu",
+            ["AIR", "ROAD", "MULTIMODAL", "SEA"],
+            default=["AIR", "ROAD", "MULTIMODAL", "SEA"],
+        )
+        f_sup_status = sf3.multiselect(
+            "Tedarikçi durumu", ["ACTIVE", "DISRUPTED"], default=["ACTIVE", "DISRUPTED"]
+        )
+        sup_df = pd.DataFrame(
+            [
+                {
+                    "Tedarikçi": s["id"],
+                    "Ad": s["name"],
+                    "Bölge": s["region"],
+                    "Mod": s["route_mode"],
+                    "Durum": s["status"],
+                    "Teslim (gün)": s["lead_time_days"],
+                    "Güvenilirlik": s["reliability_score"],
+                    "Rota Riski": s["route_disruption_risk"],
+                    "Sabit Nakliye ($)": s["fixed_shipping_cost_usd"],
+                    "Yetkinlik Sayısı": len(s["capabilities"]),
+                    "Kaynak": "Sentetik" if s.get("is_synthetic") else "Orijinal",
+                }
+                for s in state["suppliers"]
+            ]
+        )
+        if q_sup.strip():
+            ql = q_sup.strip().lower()
+            sup_df = sup_df[
+                sup_df["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
+                | sup_df["Ad"].str.lower().str.contains(ql, regex=False, na=False)
+                | sup_df["Bölge"].str.lower().str.contains(ql, regex=False, na=False)
+            ]
+        if f_modes:
+            sup_df = sup_df[sup_df["Mod"].isin(f_modes)]
+        if f_sup_status:
+            sup_df = sup_df[sup_df["Durum"].isin(f_sup_status)]
+        st.dataframe(sup_df, width="stretch")
+
+# 2. PLANLAR
+with tab_pl:
+    st.subheader("Plan karşılaştırması (14 günlük kısıtlanmamış hedefe göre)")
+    best_loss = min(float(pl.get("total_loss", pl["spend"] + pl["penalty_total"])) for pl in plans)
+    cols = st.columns(len(plans))
+    for idx, (col, pl) in enumerate(zip(cols, plans)):
+        pa = pl["authority"]
+        disp = pl.get("display_name", plan_display_name(pl["name"]))
+        is_sel = pl["name"] == choice
+        is_rec = bool(pl.get("is_recommended"))
+        card_key = f"ad_plan_sel_{idx}" if is_sel else f"ad_plan_card_{idx}"
+        with col:
+            with st.container(border=True, key=card_key):
+                hdr_l, hdr_r = st.columns([3, 1], vertical_alignment="center")
+                title = f"### ⭐ {disp} (Önerilen)" if is_rec else f"### {disp}"
+                hdr_l.markdown(title)
+                if is_sel:
+                    hdr_r.markdown(tag_html("Seçili", "in"), unsafe_allow_html=True)
+
+                st.markdown(f"**{ICON[pa['level']]} {pa['label']}**")
+                st.metric(
+                    "14G tahmini toplam kayıp ($)",
+                    f"{pl['total_loss']:,.0f}",
+                    help=(
+                        "14 günlük model tahmini: bütçe içi harcama + 14G tükenme cezası. "
+                        "Eylemsizlik analizindeki net fayda baz mal bedelini düşerek hesaplanır."
+                    ),
+                )
+                st.metric(
+                    "Bütçe içi harcama ($)",
+                    f"{pl['spend']:,.0f}",
+                    help=(
+                        f"Mal bedeli + tedarikçi başına tek kez sabit nakliye (acil bütçe tavanı: "
+                        f"{usd(r_obj.total_budget)}). Etkin maliyet skorlamasında gecikme cezası payı da dikkate alınır."
+                    ),
+                )
+                st.caption(
+                    f"14G tam maliyet: **{pl['unconstrained_spend']:,.0f} $** · "
+                    f"Kapsama: **{pl['total_coverage_days']}/{pl['total_target_days']} gün**"
+                )
+                st.metric("14G tükenme cezası ($)", f"{pl['penalty_total']:,.0f}")
+                st.metric("En geç varış (gün)", pl["max_arrival"])
+                st.metric(
+                    "Ağırlıklı rota riski",
+                    f"{pl['risk']:.2f}",
+                    help=(
+                        f"Tedarikçi harcama ağırlıklı rota kesinti riski (S-04 otonom eşik: "
+                        f"{r_obj.max_risk_auto:.2f}, S-02 kriz eşiği: {r_obj.max_risk_manager:.2f})."
+                    ),
+                )
+                st.metric("14G karşılanamayan (adet)", pl["unmet_total"])
+
+                if is_rec:
+                    rec_txt = pl.get("recommendation_reason") or "Önerilen: en düşük 14G tahmini toplam kayıp."
+                    st.markdown(f'<div class="ad-rec">{html.escape(rec_txt)}</div>', unsafe_allow_html=True)
+                else:
+                    extra_loss = max(0.0, float(pl["total_loss"]) - best_loss)
+                    note_txt = (
+                        f"Önerilen plana göre +{usd(extra_loss)} daha yüksek 14G tahmini toplam kayıp."
+                        if extra_loss > 1e-6
+                        else "Önerilen planla eşit 14G tahmini toplam kayıp."
+                    )
+                    st.markdown(f'<div class="ad-rec-no">{html.escape(note_txt)}</div>', unsafe_allow_html=True)
+
+                st.button(
+                    "Seçili" if is_sel else "Bu planı seç",
+                    key=f"plan_pick_{idx}",
+                    type="secondary" if is_sel else "primary",
+                    disabled=is_sel,
+                    on_click=_select_plan_from_card,
+                    args=(pl["name"],),
+                    width="stretch",
+                )
+
+    econ_p = plan_by_name.get("En Ekonomik")
+    bal_p = plan_by_name.get("Dengeli (önerilen)")
+    if econ_p and bal_p:
+        rec_disp = rec_plan.get("display_name", plan_display_name(rec_plan["name"]))
+        if (
+            econ_p["unconstrained_spend"] < bal_p["unconstrained_spend"]
+            and econ_p["penalty_total"] <= bal_p["penalty_total"]
+            and econ_p["unmet_total"] <= bal_p["unmet_total"]
+        ):
+            st.caption(
+                f"Not: 'En Ekonomik' plan 14G tam maliyette daha ucuz olduğu için "
+                f"({econ_p['unconstrained_spend']:,.0f} $ vs {bal_p['unconstrained_spend']:,.0f} $) "
+                f"aynı bütçe tavanında daha fazla gün/adet kapsar; bu senaryoda 14G tahmini toplam kaybı "
+                f"({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) daha düşüktür."
+            )
+        elif econ_p["penalty_total"] > bal_p["penalty_total"] or econ_p["unmet_total"] > bal_p["unmet_total"]:
+            if rec_plan["name"] == "En Ekonomik":
+                st.caption(
+                    f"Not: Bu senaryoda 'En Ekonomik' planın 14G cezası ({econ_p['penalty_total']:,.0f} $) "
+                    f"'Dengeli' plandan ({bal_p['penalty_total']:,.0f} $) yüksek olsa da daha düşük tedarik harcaması "
+                    f"sayesinde 14G tahmini toplam kaybı ({econ_p['total_loss']:,.0f} $ vs {bal_p['total_loss']:,.0f} $) "
+                    f"daha düşüktür ve önerilen plandır."
+                )
+            else:
+                st.caption(
+                    f"Not: Bu senaryoda 'En Ekonomik' plan sıralamada gecikme cezasını hariç tuttuğu için "
+                    f"14G cezası ({econ_p['penalty_total']:,.0f} $) ve 14G tahmini toplam kaybı "
+                    f"({econ_p['total_loss']:,.0f} $) daha yüksek çıkmaktadır; bu nedenle '{rec_disp}' planı "
+                    f"({rec_plan['total_loss']:,.0f} $) önerilmektedir."
+                )
+
+# 3. KARAR VE TAHSİS
+with tab_al:
+    with st.container(border=True):
+        st.subheader(f"{active_disp} — karar ve gerekçe")
+        msg = (
+            f'{ICON[int(cur_gov["plan_level"])]} **{cur_gov["plan_label"]}** | '
+            f'Onay mercii: {cur_gov["plan_owner"]} (SLA ≤ {cur_gov["plan_sla_min"]} dk)'
+        )
+        (st.success if cur_gov["plan_level"] == 0 else st.warning if cur_gov["plan_level"] == 1 else st.error)(msg)
+        for r_txt in cur_gov["plan_reasons"]:
+            st.write("• " + r_txt)
+
+        if include_transit and p.get("pre_transit_stockout_total", 0) > 0:
+            gaps = [
+                f'{c["id"]}: {c["pre_transit_stockout_days"]:.2f} gün'
+                for c in p["components"]
+                if c.get("pre_transit_stockout_days", 0) > 0
+            ]
+            st.warning("Yoldaki geciken sevkiyat ulaşmadan önce stok boşluğu oluşuyor: " + ", ".join(gaps))
+
+        eff_cur = effective_lines(cur_gov, r_obj.auto_limit)
+        eff_counts = {lvl: sum(1 for x in eff_cur if int(x["effective_level"]) == lvl) for lvl in (0, 1, 2)}
+        st.caption(
+            f"Etkin sipariş dağılımı: {eff_counts[0]} otonom, {eff_counts[1]} yönetici onayı, {eff_counts[2]} kriz masası "
+            "(satır bazlı kural ve onay işlemleri Yönetişim (YBS) sekmesindeki tek YBS Onay Kuyruğu'ndadır)."
+        )
+
+        if p["reductions"]:
+            with st.expander(f"Bütçe tavanı nedeniyle kapsaması kısılan bileşenler ({len(p['reductions'])} adet)"):
+                st.write("; ".join(p["reductions"]))
+
+    with st.container(border=True):
+        st.markdown("**Tedarik tahsisi (bölünmüş sipariş dahil)**")
+        if p["lines"]:
+            q_alloc = st.text_input("Tahsis tablosunda ara (Bileşen / Tedarikçi / Mod)", "", key="filter_alloc_q")
+            df_alloc = pd.DataFrame(p["lines"]).rename(
+                columns={
+                    "component": "Bileşen",
+                    "supplier": "Tedarikçi",
+                    "status": "Durum",
+                    "mode": "Mod",
+                    "qty": "Adet",
+                    "unit_cost": "Birim maliyet ($)",
+                    "arrival": "Varış (gün)",
+                    "score": "Skor (düşük iyi)",
+                    "p_cost": "Maliyet payı",
+                    "p_time": "Süre payı",
+                    "p_risk": "Risk payı",
+                }
+            )
+            if q_alloc.strip():
+                ql = q_alloc.strip().lower()
+                df_alloc = df_alloc[
+                    df_alloc["Bileşen"].str.lower().str.contains(ql, regex=False, na=False)
+                    | df_alloc["Tedarikçi"].str.lower().str.contains(ql, regex=False, na=False)
+                    | df_alloc["Mod"].str.lower().str.contains(ql, regex=False, na=False)
+                ]
+            st.dataframe(df_alloc, width="stretch")
+        else:
+            st.warning("Sipariş gerekmiyor veya hiçbir tedarikçi karşılayamıyor.")
+
+        st.markdown("**Bileşen bazında sonuç (14 günlük kısıtlanmamış hedefe göre)**")
+        comp_df = pd.DataFrame(p["components"]).rename(
+            columns={
+                "id": "Bileşen",
+                "criticality": "Kritiklik",
+                "target_days": "Hedef (gün)",
+                "coverage": "Bütçe kapsaması (gün)",
+                "need_14d": "14G ihtiyaç",
+                "need": "Kısıtlı ihtiyaç",
+                "allocated": "Sipariş edilen",
+                "unmet": "14G karşılanamayan",
+                "stockout_days": "14G tükenme (gün)",
+                "coverage_stockout_days": "Teslimat tükenmesi (gün)",
+                "pre_transit_stockout_days": "Sevkiyat öncesi boşluk (gün)",
+                "penalty": "14G ceza ($)",
+            }
+        )
+        st.dataframe(comp_df, width="stretch")
+        st.download_button(
+            "Plan Bileşen Raporunu CSV İndir",
+            data=plan_report_csv(p, notice=SYNTHETIC_NOTICE if is_synth else None),
+            file_name="autodefense_plan_raporu.csv",
+            mime="text/csv",
+        )
+        cost_note = (
+            "gecikme cezası dahil etkin birim maliyettir"
+            if active_use_penalty
+            else "gecikme cezası hariç saf birim maliyettir"
+        )
+        active_total_loss = float(p.get("total_loss", float(p["spend"]) + float(p["penalty_total"])))
+        st.caption(
+            f'Harcama = mal bedeli {p["goods"]:,.0f} $ + sabit nakliye {p["shipping"]:,.0f} $ (tedarikçi başına bir kez). '
+            f'14G tahmini toplam kayıp = harcama ({p["spend"]:,.0f} $) + 14G ceza ({p["penalty_total"]:,.0f} $) = {active_total_loss:,.0f} $. '
+            f'Skor = {p["weights"][0]}×maliyet + {p["weights"][1]}×süre + {p["weights"][2]}×risk '
+            f'(maliyet, {cost_note}).'
+        )
+
+    render_backup_plan_panel(p, state, r_obj)
+    render_help_assistant(state, rules, p, plans, cur_gov)
+
+# 4. ANALİZ
+with tab_an:
+    has_override = bool(session.history)
+    an_c1, an_c2 = st.columns(2)
+    with an_c1:
+        with st.container(border=True):
+            st.plotly_chart(
+                total_loss_comparison_chart(plans, r_obj.total_budget, has_override=has_override),
+                width="stretch",
+                key="an_total_loss_chart",
+            )
+    with an_c2:
+        with st.container(border=True):
+            st.plotly_chart(
+                budget_utilization_chart(plans, r_obj.total_budget, has_override=has_override),
+                width="stretch",
+                key="an_budget_util_chart",
+            )
+
+    with st.container(border=True):
+        render_projection(state, p, include_transit)
+
+    with st.container(border=True):
+        render_alternatives(state, p, p["weights"], active_use_penalty)
+
+    with st.container(border=True):
+        render_live_impact(
+            p,
+            b,
+            cur_gov,
+            base_gov,
+            r_obj.auto_limit,
+            float(base_rules["auto_limit"]),
+            state=state,
+            base_state=base,
+            rules=rules,
+        )
+
+    render_crisis_memory_panel(state, rules, is_synthetic=is_synth)
+
+# 5. YÖNETİŞİM (YBS)
+with tab_yb:
+    render_process_transformation(cur_gov, rules, r_obj)
+    render_ybs_dashboard(
+        p,
+        state,
+        rules,
+        include_transit=include_transit,
+        baseline_plan=b,
+        base_state=base,
+        base_rules=base_rules,
+        is_synthetic=is_synth,
+    )
+
+# 6. KARAR DESTEK
+with tab_ks:
+    render_decision_support_suite(
+        p,
+        state,
+        rules,
+        include_transit=include_transit,
+        session=session,
+        audit_log=audit_log_shared,
+        workflow=wf_shared,
+        sla_snaps=sla_snaps_shared,
+    )
