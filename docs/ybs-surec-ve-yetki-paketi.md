@@ -78,6 +78,7 @@ Yetki iki katmanda (artı kümülatif koruma katmanında) değerlendirilir:
 - **Gerekçesiz Override Yasağı:** `override_requires_reason: true` kuralı gereği boş gerekçe ile sistem önerisi değiştirilemez (`ValueError`).
 - **Otonom Geri Alma Penceresi:** Seviye 0 otonom siparişler yürütüldükten sonra **`30 dakika`** içinde gerekçe girilerek durdurulabilir (`revert_auto`); süre dolunca veya aynı sipariş ikinci kez geri alınmak istenirse sistem reddeder.
 - **Denetim İzi Alanları:** Zaman damgası (UTC), İşlem (`TESPIT` / `OTONOM` / `ONAY` / `OVERRIDE` / `GERI_ALMA` / `RET` / `BEKLEME` / `ESKALASYON` / `SLA_IHLALI`), Aktör, Hedef (`CMP-xxx/SUP-yy` veya `PLAN_KAPISI`), Seviye, Detay ve Gerekçe.
+- **Salt Okunur Karar Yardımcısı Ayrımı (`engine/help_engine.py`, `ui/help_views.py`):** İstemle çalışan deterministik Karar Yardımcısı yalnızca bilgi/açıklama üretir; karar vermez, yetki seviyesi düşürmez ve yardım sorguları `AuditLog`'a yazılmaz (`audit.py` yalnızca yukarıdaki operasyonel eylem türlerini kabul eder).
 
 ---
 
