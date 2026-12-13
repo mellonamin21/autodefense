@@ -326,6 +326,10 @@ def render_ybs_dashboard(
         f"{_ICON[gov['plan_level']]} Seviye {int(gov['plan_level'])}",
         f"SLA <= {gov['plan_sla_min']} dk",
         delta_color="off",
+        help=(
+            f"P-00..P-05 plan kapısı düzeyi (otonom ≤ {usd(r.auto_limit)}, "
+            f"yönetici ≤ {usd(r.manager_limit)}, maks. aşım %{r.max_overrun_pct:g})."
+        ),
     )
     eff_auto_cnt = len(gov["queue"][Level.AUTO]) if gov["auto_total_allowed"] else 0
     eff_mgr_cnt = len(gov["queue"][Level.MANAGER]) + (0 if gov["auto_total_allowed"] else len(gov["queue"][Level.AUTO]))
@@ -387,9 +391,10 @@ def render_ybs_dashboard(
     if flash_msg:
         st.success(flash_msg)
     st.caption(
-        f"Güvenlik kuralı: Yalnızca **Seviye 0** satırlar ve bu satırların toplamı otonom limiti "
-        f"({usd(gov['auto_lines_total'])} / {usd(r.auto_limit)}) aşmıyorsa otonom yürütülebilir; "
-        f"aksi hâlde insan onayı zorunludur."
+        f"İnsan-Döngüde (HITL) güvenlik kuralı: Yalnızca **Seviye 0** satırlar ve bu satırların toplamı otonom limiti "
+        f"({usd(gov['auto_lines_total'])} / {usd(r.auto_limit)}) aşmıyorsa otonom yürütülebilir "
+        f"(otonom işlemler {r.revert_window_min} dk içinde gerekçeli geri alınabilir; "
+        f"override gerekçe zorunluluğu: {'açık' if r.override_requires_reason else 'kapalı'})."
     )
 
     auto_lines = gov["queue"][Level.AUTO]

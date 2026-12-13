@@ -240,3 +240,48 @@ def test_app_help_assistant_submit_followup_presets_synthetic_and_no_audit_mutat
     assert not at.exception
     assert at.session_state["help_history"][-1]["intent"] == "stock"
     assert "CMP-106" in at.session_state["help_history"][-1]["text"]
+
+
+def test_negative_and_large_budget_percentages_not_silently_corrupted(ctx):
+    for q in ("bütçeyi -20% azaltırsam", "bütçeyi %-20 artırırsam"):
+        ent = extract_entities(normalize(q))
+        assert ent.pct == -20.0, q
+        a = _ask(q, ctx)
+        assert a.intent == "budget"
+        assert "negatif" in a.text.lower()
+        assert a.evidence.get("invalid_pct") == -20.0
+
+    # 4+ basamaklı yüzde 3 haneye kırpılmamalı
+    ent_big = extract_entities(normalize("bütçeyi %100000 artırırsam"))
+    assert ent_big.pct == 100000.0
+    a_big = _ask("bütçeyi %100000 artırırsam", ctx)
+    assert a_big.intent == "budget" and a_big.evidence["target_step"] == 100000.0
+
+
+def test_tukendi_inflection_and_rule_code_like_invalid_strings(ctx):
+    a_stock = _ask("hangi bileşen tükendi", ctx)
+    assert a_stock.intent == "stock" and "CMP-" in a_stock.text
+
+    for code in ("P-0", "S-100", "R-07", "R-99"):
+        a = _ask(f"{code} nedir", ctx)
+        assert a.intent == "rule", code
+        assert code in a.text and "geçerli bir kural kodu değil" in a.text
+
+
+def test_ui_dynamic_help_captions_reflect_live_rules_without_hardcoding():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
+    assert not at.exception
+
+    captions = " ".join(c.value for c in at.caption)
+    assert "Stok ömrü (R-06)" in captions
+    assert "İnsan-Döngüde (HITL)" in captions
+    assert "30 dk" in captions
+
+    # TEST-1C sonrası dinamik help ve açıklama metinleri 30.000 $ eşiğini yansıtmalı
+    test1c_btn = next(b for b in at.sidebar.button if "TEST-1C" in b.label)
+    test1c_btn.click().run()
+    assert not at.exception
+    captions_1c = " ".join(c.value for c in at.caption)
+    assert "30.000 $" in captions_1c

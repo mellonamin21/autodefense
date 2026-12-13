@@ -21,28 +21,48 @@ autodefense/
 ├── AGENTS.md                           # Ajan ve geliştirici kuralları (bu dosya)
 ├── README.md                           # Kurulum ve çalıştırma kılavuzu
 ├── pyproject.toml                      # Proje ve pytest yapılandırması
+├── baslat.bat                          # Windows tek tık başlatıcı betik
+├── summary.py                          # Terminalden stres testi sayısal özet betiği
 ├── data/
-│   └── senaryo-1-tedarik-verisi.json   # Senaryo 1 başlangıç verisi ve TEST-1A/1B/1C presetleri
+│   ├── senaryo-1-tedarik-verisi.json   # Senaryo 1 başlangıç verisi ve TEST-1A/1B/1C presetleri
+│   ├── kriz-hafizasi-temsili.json      # Temsili geçmiş teslimat kayıtları (salt okunur bilgi paneli)
+│   └── synthetic/                      # Sentetik stres testi veri seti (40 bileşen, 20 tedarikçi, 60 senaryo)
 ├── rules/
 │   └── rules.json                      # [Kişi B] Tek kural dosyası (HSD okur, YBS sahiplenir)
+├── scripts/
+│   └── generate_synthetic_data.py      # Deterministik sentetik veri ve senaryo üreteci (SEED = 42)
 ├── engine/                             # Arayüzden bağımsız saf Python motor (Streamlit import ETMEZ)
-│   ├── loader.py                       # [Kişi A] JSON ve kural yükleme
+│   ├── loader.py                       # [Kişi A] JSON ve kural yükleme, doğrulama
 │   ├── inventory.py                    # [Kişi A] Stok ömrü ve darboğaz tablosu
 │   ├── allocate.py                     # [Kişi A] Skorlama, split-order, stok simülasyonu, bütçe kısma
 │   ├── authority.py                    # [Kişi A] Plan düzeyi yetki kontrolü
-│   ├── plans.py                        # [Kişi A] 3 profil plan üretimi
-│   ├── whatif.py                       # [Kişi A] Stres testi presetleri
-│   ├── ybs_rules.py                    # [Kişi B] Kural doğrulama ve tek doğruluk kaynağı yükleyici
-│   ├── governance.py                   # [Kişi B] İki katmanlı yetki matrisi (S-00..S-08, P-00..P-05, R-06)
-│   ├── audit.py                        # [Kişi B] Denetim izi, gerekçeli override, 30 dk geri alma
-│   └── kpi.py                          # [Kişi B] 5 ölçülebilir KPI hesaplayıcısı
+│   ├── plans.py                        # [Kişi A] 3 profil plan üretimi, 14G toplam kayıp ve dinamik öneri
+│   ├── whatif.py                       # [Kişi A] Stres testi presetleri ve senaryo yamaları
+│   ├── insights.py                     # Senaryo ek analizleri (darboğaz, rota değişimi, projeksiyon)
+│   ├── ybs_rules.py                    # [Kişi B] YBS kural dosyası (rules/rules.json) ve senaryo eşiklerini birleştirir
+│   ├── governance.py                   # [Kişi B] İki katmanlı YBS yetki matrisi (Satır S-00..S-08 + Plan Kapısı P-00..P-05)
+│   ├── audit.py                        # [Kişi B] Denetim izi (Audit Log), rol/tekrar kontrolü, gerekçeli override ve 30 dk geri alma
+│   ├── kpi.py                          # [Kişi B] Plan çıktısı ve denetim izinden 5 ölçülebilir KPI üretir
+│   ├── override.py                     # Kapalı döngü insan override önizleme, canlı plan fark motoru ve atomik onay
+│   ├── replan.py                       # Satır bazında kısmi onay, ret, bekletme ve kalan ihtiyacın yeniden planlanması
+│   ├── tradeoff.py                     # Bütçe-tükenme eğrisi, karşı-olgusal kök neden ayrıştırması ve eylemsizlik maliyeti
+│   ├── workflow.py                     # 8 durumlu onay yaşam döngüsü, deterministik SLA, eskalasyon ve 30 dk geri alma
+│   ├── deadline.py                     # Karar son saati (en geç güvenli sipariş günü) ve erteleme maliyeti analizi
+│   ├── supplier_impact.py              # Tekil tedarikçi kesinti (What-If) etki analizi
+│   ├── crisis_memory.py                # Temsili kriz hafızası için salt okunur istatistik modülü
+│   ├── backup_plan.py                  # Aktif plandaki CRITICAL sipariş satırları için salt okunur hazır B planı
+│   └── help_engine.py                  # İstemle çalışan Karar Yardımcısı motoru (saf Python, deterministik)
 ├── ui/
-│   └── ybs_views.py                    # [Kişi B] app.py'ye tek çağrıyla bağlanan YBS KPI, onay kuyruğu ve denetim paneli
+│   ├── hsd_views.py                    # Darboğaz uyarıları, alternatif kıyası, stok projeksiyonu, canlı etki paneli
+│   ├── ybs_views.py                    # [Kişi B] YBS KPI, onay kuyruğu, jüri özeti ve denetim izi paneli
+│   ├── process_views.py                # As-Is → To-Be şeması, canlı yetki matrisi ve KPI tanımları
+│   ├── decision_views.py               # Kapalı döngü override, bütçe eğrisi, kök neden, SLA, kısmi onay ve karar son saati ekranı
+│   ├── crisis_memory_view.py           # Salt okunur Kriz Hafızası bilgi paneli
+│   ├── backup_plan_view.py             # Aktif plandaki CRITICAL satırlar için salt okunur Hazır B Planı paneli
+│   └── help_views.py                   # İstemle çalışan salt okunur Karar Yardımcısı arayüz paneli
 ├── app.py                              # [Kişi A] Streamlit ana uygulama
-├── tests/
-│   ├── test_engine.py                  # [Kişi A] Motor ve plan testleri
-│   └── test_ybs.py                     # [Kişi B] Kural, yetki, TEST-1C, denetim izi ve KPI testleri
-└── docs/                               # [Kişi B] As-Is → To-Be, yetki matrisi, KPI eşlemesi, el hesabı, sunum akışı
+├── tests/                              # pytest test paketi (15 test modülü: motor, YBS, karar destek, B planı, kriz hafızası, yardımcı, UI)
+└── docs/                               # As-Is → To-Be, yetki matrisi, KPI eşlemesi, el hesabı, uyum/denetim raporu ve sunum akışı
 ```
 
 ---
